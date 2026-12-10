@@ -3,7 +3,7 @@
  * 🚀 ปรับปรุง: เพิ่มระบบ Register/Login ผ่าน Sheet "Users"
  */
 
-const GAS_VERSION = "V32-INSIGHTS";
+const GAS_VERSION = "V33-MANUAL-ORDER";
 // ID ของ Google Sheet สินค้าของร้าน — ไฟล์เดียวกับที่หน้าร้านอ่าน CSV (ไม่ใช่ความลับ: ลิงก์ CSV ของไฟล์นี้อยู่ในหน้าเว็บอยู่แล้ว)
 // ⚠️ ห้ามเปลี่ยนเป็นค่าตัวอย่าง: ถ้า ID ผิด สคริปต์เปิดชีตไม่ได้ ออเดอร์ใหม่ ข้อมูลบัญชี และการแก้สินค้าจะล้มทั้งหมด
 // (21 พ.ย. 2026: วางไฟล์นี้ทับตอนอัปเป็น V30 ขณะบรรทัดนี้ยังเป็นค่าตัวอย่าง ทำให้หลังบ้านเปิดชีตไม่ได้)
@@ -415,10 +415,124 @@ function doPost(e) {
       return sendResponse({ result: "success" });
     }
 
+    // ===== V33: แอดมินบันทึกออเดอร์เอง (ออเดอร์ที่ปิดการขายใน LINE / โทร / หน้าร้าน) =====
+    // ไม่อยู่ใน PUBLIC_ACTIONS จึงต้องมี ADMIN_KEY · ไม่ส่งอีเมลแจ้งร้าน/ลูกค้า (แอดมินเป็นคนบันทึกเอง)
+    if (action === "addOrder") {
+      const oSheet = ordersSheet_();
+      const o = data.order || {};
+      const cols = orderExtraCols_(oSheet);
+      let when = o.date ? new Date(o.date) : new Date();
+      if (isNaN(when.getTime())) when = new Date();
+      const row = new Array(cols.width).fill("");
+      row[0] = when;
+      writeOrderFields_(row, o, cols, true);
+      if (!row[9]) row[9] = "รอดำเนินการ";
+      oSheet.appendRow(row);
+      SpreadsheetApp.flush();
+      const last = oSheet.getLastRow();
+      return sendResponse({ result: "success", date: oSheet.getRange(last, 1).getDisplayValue() });
+    }
+
+    // ===== V33: แก้ออเดอร์ที่มีอยู่ (เปลี่ยนสินค้า/ยอด/ข้อมูลลูกค้า/แนบหลักฐาน) =====
+    // ค้นแถวด้วยชื่อ + สลิป + วันที่ เดิม (แบบเดียวกับ updateStatus) · วันที่ของออเดอร์ไม่ถูกแก้
+    if (action === "updateOrder") {
+      const oSheet = getPrivateSS().getSheetByName(SHEET_ORDERS);
+      if (!oSheet) return sendResponse({ error: "Orders sheet missing" });
+      const cols = orderExtraCols_(oSheet);
+      const target = findOrderRow_(oSheet, data.name, data.slipUrl, data.date);
+      if (target === -1) return sendResponse({ error: "Order not found" });
+      const range = oSheet.getRange(target + 1, 1, 1, cols.width);
+      const row = range.getValues()[0];
+      writeOrderFields_(row, data.order || {}, cols, false);
+      // เขียนทั้งแถวกลับ: ข้อความเดิมที่ขึ้นต้นด้วย = + - @ ต้องใส่ ' กลับ ไม่งั้นชีตตีเป็นสูตร
+      range.setValues([row.map(cellSafe_)]);
+      SpreadsheetApp.flush();
+      return sendResponse({ result: "success" });
+    }
+
     return sendResponse({ error: "UNKNOWN_ACTION: " + action });
   } catch (err) {
     return sendResponse({ error: "GAS doPost Error: " + err.toString() });
   }
+}
+
+// ============================================================
+// V33: ตัวช่วยของออเดอร์ที่แอดมินบันทึก/แก้เอง
+// คอลัมน์ A–J ตามที่ action "log" เขียน: วันที่, ชื่อ, เบอร์โทร, ที่อยู่, mapUrl, รายการ, ยอดรวม, สลิป, ชำระเงิน, สถานะ
+// คอลัมน์เพิ่ม (สร้างต่อท้ายหัวตารางเมื่อยังไม่มี): ช่องทาง, ค่าส่ง, ส่วนลด, หลักฐาน (ลิงก์รูป บรรทัดละรูป), โน้ตแอดมิน, แก้ไขล่าสุด
+// ⚠️ ชื่อคอลัมน์ใหม่ห้ามมีคำว่า "หมายเหตุ"/"เลขพัสดุ"/"สลิป"/"ยอด"/"วันที่" เพราะ updateStatus และหน้า admin ค้นคอลัมน์ด้วยคำบางส่วน
+// ============================================================
+const ORDER_BASE_HEADERS = ["วันที่", "ชื่อ", "เบอร์โทร", "ที่อยู่", "mapUrl", "รายการ", "ยอดรวม", "สลิป", "ชำระเงิน", "สถานะ"];
+const ORDER_EXTRA_HEADERS = { channel: "ช่องทาง", shipping: "ค่าส่ง", discount: "ส่วนลด", proofs: "หลักฐาน", note: "โน้ตแอดมิน", edited: "แก้ไขล่าสุด" };
+
+function ordersSheet_() {
+  const pss = getPrivateSS();
+  let sheet = pss.getSheetByName(SHEET_ORDERS);
+  if (!sheet) sheet = pss.insertSheet(SHEET_ORDERS);
+  if (sheet.getLastRow() === 0) sheet.appendRow(ORDER_BASE_HEADERS);
+  return sheet;
+}
+
+// หา (หรือสร้าง) คอลัมน์เพิ่มของ V33 · คืน { channel: idx, ..., width: จำนวนคอลัมน์ทั้งหมด }
+function orderExtraCols_(sheet) {
+  const lastCol = Math.max(sheet.getLastColumn(), ORDER_BASE_HEADERS.length);
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  const cols = {};
+  Object.keys(ORDER_EXTRA_HEADERS).forEach(function (k) {
+    let idx = headers.indexOf(ORDER_EXTRA_HEADERS[k]);
+    if (idx === -1) {
+      idx = headers.length;
+      headers.push(ORDER_EXTRA_HEADERS[k]);
+      sheet.getRange(1, idx + 1).setValue(ORDER_EXTRA_HEADERS[k]);
+    }
+    cols[k] = idx;
+  });
+  cols.width = headers.length;
+  return cols;
+}
+
+// ใส่ค่าจาก o ลงแถว (array) · isNew=false = แก้เฉพาะช่องที่ส่งมา (undefined = ไม่แตะ)
+function writeOrderFields_(row, o, cols, isNew) {
+  const text = function (v, max) { return cellSafe_(String(v == null ? "" : v).trim().slice(0, max || 500)); };
+  const num = function (v) { const n = Number(v); return isFinite(n) ? n : 0; };
+  const set = function (idx, v) { if (v !== undefined || isNew) row[idx] = v === undefined ? "" : v; };
+  const has = function (k) { return o[k] !== undefined && o[k] !== null; };
+  set(1, has("name") ? text(o.name, 120) : undefined);
+  // เบอร์โทรเก็บเป็นข้อความ (ใส่ ' นำหน้า) ไม่งั้นชีตตัดเลข 0 ข้างหน้าทิ้ง
+  set(2, has("phone") ? (String(o.phone).trim() ? "'" + String(o.phone).trim().slice(0, 40) : "") : undefined);
+  set(3, has("address") ? text(o.address, 500) : undefined);
+  set(4, has("mapUrl") ? text(o.mapUrl, 500) : undefined);
+  set(5, has("items") ? text(o.items, 2000) : undefined);
+  set(6, has("total") ? num(o.total) : undefined);
+  set(7, has("slipUrl") ? text(o.slipUrl, 500) : undefined);
+  set(8, has("paymentMethod") ? text(o.paymentMethod, 60) : undefined);
+  set(9, has("status") ? text(o.status, 60) : undefined);
+  set(cols.channel, has("channel") ? text(o.channel, 60) : undefined);
+  set(cols.shipping, has("shipping") ? num(o.shipping) : undefined);
+  set(cols.discount, has("discount") ? num(o.discount) : undefined);
+  if (has("proofs")) {
+    const list = (Array.isArray(o.proofs) ? o.proofs : String(o.proofs).split(/\s+/))
+      .map(function (u) { return String(u).trim(); })
+      .filter(function (u) { return /^https:\/\/[^\s]+$/i.test(u); })
+      .slice(0, 10);
+    row[cols.proofs] = list.join("\n");
+  } else if (isNew) row[cols.proofs] = "";
+  set(cols.note, has("note") ? text(o.note, 1000) : undefined);
+  row[cols.edited] = isNew ? "" : new Date();
+}
+
+// หาแถวออเดอร์ (index ใน getValues, 0 = หัวตาราง) ด้วยชื่อ + สลิป + วันที่ที่แสดง แบบเดียวกับ updateStatus · ไม่เจอ = -1
+function findOrderRow_(sheet, name, slip, date) {
+  const rows = sheet.getDataRange().getValues();
+  const display = sheet.getDataRange().getDisplayValues();
+  const wantName = String(name || "").trim(), wantSlip = String(slip || "").trim(), wantDate = String(date || "").trim();
+  let target = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][1] || "").trim() !== wantName || String(rows[i][7] || "").trim() !== wantSlip) continue;
+    if (target === -1) target = i;
+    if (wantDate && String(display[i][0]).trim() === wantDate) { target = i; break; }
+  }
+  return target;
 }
 
 // ============================================================

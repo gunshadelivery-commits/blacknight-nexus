@@ -93,6 +93,42 @@
                 opacity: 0;
             }
         }
+
+        /* V33: หน้าต่างบันทึก/แก้ไขออเดอร์ */
+        .mo-input {
+            width: 100%;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 10px 14px;
+            font-size: 14px;
+            outline: none;
+        }
+        .mo-input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .18); }
+        .mo-item {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 72px 96px 40px;
+            gap: 8px;
+            align-items: center;
+            background: #f8fafc;
+            border: 1px solid #f1f5f9;
+            border-radius: 16px;
+            padding: 8px;
+        }
+        .mo-item .mo-line { grid-column: 1 / -1; font-size: 11px; color: #64748b; padding: 0 4px; }
+        .mo-proof { position: relative; width: 76px; height: 76px; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; background: #f8fafc; }
+        .mo-proof img { width: 100%; height: 100%; object-fit: cover; }
+        .mo-proof button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; border-radius: 999px; background: rgba(15, 23, 42, .75); color: #fff; font-size: 13px; line-height: 24px; text-align: center; }
+        .mo-proof .mo-proof-state { position: absolute; inset: auto 0 0 0; background: rgba(15, 23, 42, .7); color: #fff; font-size: 10px; text-align: center; padding: 2px 0; }
+        .order-proofs a { display: block; width: 44px; height: 44px; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; }
+        .order-proofs img { width: 100%; height: 100%; object-fit: cover; }
+        @media (max-width: 720px) {
+            .mo-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+            .mo-item .mo-name { grid-column: 1 / -1; }
+            .mo-input { font-size: 16px; min-height: 44px; }
+            .admin-shell #orderModal { padding: 10px; }
+            .admin-shell #orderModal > div { max-height: 92dvh; }
+            .admin-shell #orderModal > div > div { padding: 16px; }
+        }
     </style>
     <style id="admin-redesign">
         :root {
@@ -960,10 +996,29 @@
 
             <!-- RECENT ORDERS -->
             <div class="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
-                <div class="p-6 border-b flex justify-between items-center bg-slate-50/50">
+                <div class="p-6 border-b flex justify-between items-center gap-3 flex-wrap bg-slate-50/50">
                     <h3 class="font-bold text-slate-800">ออเดอร์ล่าสุด</h3>
-                    <button onclick="loadData()"
-                        class="text-xs font-bold text-emerald-600 hover:underline">รีเฟรช</button>
+                    <div class="flex items-center gap-3">
+                        <button onclick="loadData()"
+                            class="text-xs font-bold text-emerald-600 hover:underline">รีเฟรช</button>
+                        <!-- V33: แอดมินบันทึกออเดอร์เอง (ปิดการขายใน LINE / โทร / หน้าร้าน) -->
+                        <button onclick="openOrderModal()" id="addOrderBtn"
+                            class="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700 transition active:scale-95 shadow-md shadow-emerald-100">＋ บันทึกออเดอร์เอง</button>
+                    </div>
+                </div>
+                <!-- ค้นหา / กรองออเดอร์ (กรองในเครื่อง ไม่ยิง Apps Script) -->
+                <div class="order-filters px-6 py-3 border-b flex gap-2 flex-wrap bg-white">
+                    <input id="orderSearch" type="search" oninput="filterOrders()" placeholder="ค้นหา ชื่อ / เบอร์ / สินค้า / โน้ต"
+                        class="flex-1 min-w-[180px] border rounded-xl px-4 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                    <select id="orderStatusFilter" onchange="filterOrders()"
+                        class="border rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-emerald-500 outline-none">
+                        <option value="">ทุกสถานะ</option>
+                        <option value="รอดำเนินการ">รอดำเนินการ</option>
+                        <option value="ชำระเงินแล้ว">ชำระเงินแล้ว</option>
+                        <option value="อยู่ระหว่างจัดส่ง">อยู่ระหว่างจัดส่ง</option>
+                        <option value="จัดส่งสำเร็จ">จัดส่งสำเร็จ</option>
+                        <option value="ยกเลิก">ยกเลิก</option>
+                    </select>
                 </div>
                 <!-- แสดงเมื่อ Apps Script ยังเป็นรุ่นก่อน V30 (ยังไม่มีคำสั่งผู้จำหน่าย) -->
                 <p id="supplierNotice" class="hidden px-6 py-3 text-xs text-amber-700 bg-amber-50 border-b border-amber-100" data-i18n="admin.supplier.notice">ช่องผู้จำหน่ายจะใช้ได้หลังอัปเดต Apps Script เป็น V30 (ดูขั้นตอนใน SETUP_BACKEND.md)</p>
@@ -1494,6 +1549,137 @@
                 <button id="supplierImportSaveBtn" onclick="saveSupplierImport()" disabled
                     class="w-full bg-emerald-600 text-white py-3.5 rounded-xl font-bold shadow-lg hover:bg-emerald-700 transition disabled:opacity-40 disabled:cursor-not-allowed">
                     บันทึก
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- V33: บันทึก / แก้ไขออเดอร์โดยแอดมิน (ต้องใช้ Apps Script V33 คำสั่ง addOrder / updateOrder) -->
+    <div id="orderModal"
+        class="fixed inset-0 z-[110] bg-black/50 hidden backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+            <div class="p-6 border-b flex justify-between items-center bg-slate-50">
+                <div>
+                    <h3 id="orderModalTitle" class="font-bold text-lg">บันทึกออเดอร์เอง</h3>
+                    <p id="orderModalSub" class="text-xs text-slate-500">ออเดอร์ที่ปิดการขายใน LINE / โทร / หน้าร้าน</p>
+                </div>
+                <button onclick="closeOrderModal()" class="p-2 hover:bg-slate-200 rounded-full" aria-label="ปิด">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+            <div class="p-6 overflow-y-auto space-y-6" id="orderModalBody">
+                <p id="orderGasNotice" class="hidden text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3"></p>
+
+                <section class="space-y-3">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">ลูกค้า</h4>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="moName" class="block text-sm font-bold text-slate-700 mb-1">ชื่อลูกค้า *</label>
+                            <input id="moName" type="text" maxlength="120" class="mo-input" placeholder="ชื่อ หรือชื่อ LINE">
+                        </div>
+                        <div>
+                            <label for="moPhone" class="block text-sm font-bold text-slate-700 mb-1">เบอร์โทร</label>
+                            <input id="moPhone" type="tel" maxlength="40" class="mo-input" placeholder="08x-xxx-xxxx">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label for="moAddress" class="block text-sm font-bold text-slate-700 mb-1">ที่อยู่จัดส่ง</label>
+                            <textarea id="moAddress" rows="2" maxlength="500" class="mo-input" placeholder="ที่อยู่ / คอนโด / ห้อง"></textarea>
+                        </div>
+                        <div>
+                            <label for="moMap" class="block text-sm font-bold text-slate-700 mb-1">ลิงก์แผนที่</label>
+                            <input id="moMap" type="url" maxlength="500" class="mo-input" placeholder="https://maps.app.goo.gl/...">
+                        </div>
+                        <div>
+                            <label for="moChannel" class="block text-sm font-bold text-slate-700 mb-1">ช่องทาง</label>
+                            <select id="moChannel" class="mo-input bg-white">
+                                <option value="LINE">LINE</option>
+                                <option value="โทรศัพท์">โทรศัพท์</option>
+                                <option value="หน้าร้าน">หน้าร้าน</option>
+                                <option value="เว็บไซต์">เว็บไซต์</option>
+                                <option value="อื่นๆ">อื่นๆ</option>
+                            </select>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">สินค้า</h4>
+                        <span class="text-[11px] text-slate-400">พิมพ์ค้นชื่อสินค้า หรือพิมพ์ชื่อเองได้</span>
+                    </div>
+                    <datalist id="moProductList"></datalist>
+                    <div id="moItems" class="space-y-2"></div>
+                    <button type="button" onclick="addOrderItemRow()"
+                        class="text-xs font-bold text-emerald-700 hover:text-emerald-800">＋ เพิ่มสินค้า</button>
+                    <p id="moCalc" class="text-xs text-slate-500"></p>
+                    <p id="moPriceHint" class="hidden text-[11px] text-amber-700">ราคาต่อชิ้นดึงจากราคาปัจจุบันในร้าน (ชีตไม่ได้เก็บราคาตอนขาย) ตรวจยอดรวมก่อนบันทึก</p>
+                </section>
+
+                <section class="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+                    <div>
+                        <label for="moShipping" class="block text-sm font-bold text-slate-700 mb-1">ค่าส่ง</label>
+                        <input id="moShipping" type="number" min="0" step="1" inputmode="numeric" class="mo-input" placeholder="0" oninput="recalcOrderTotal()">
+                    </div>
+                    <div>
+                        <label for="moDiscount" class="block text-sm font-bold text-slate-700 mb-1">ส่วนลด</label>
+                        <input id="moDiscount" type="number" min="0" step="1" inputmode="numeric" class="mo-input" placeholder="0" oninput="recalcOrderTotal()">
+                    </div>
+                    <div class="col-span-2">
+                        <label for="moTotal" class="block text-sm font-bold text-slate-700 mb-1">ยอดรวม (บาท) *</label>
+                        <div class="flex gap-2">
+                            <input id="moTotal" type="number" min="0" step="1" inputmode="numeric" class="mo-input font-bold text-emerald-700" oninput="this.dataset.manual='1'">
+                            <button type="button" onclick="recalcOrderTotal(true)" title="คำนวณจากสินค้า + ค่าส่ง − ส่วนลด"
+                                class="shrink-0 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">คำนวณ</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label for="moPayment" class="block text-sm font-bold text-slate-700 mb-1">ชำระเงิน</label>
+                        <select id="moPayment" class="mo-input bg-white">
+                            <option value="โอนเงิน">โอนเงิน</option>
+                            <option value="เก็บเงินปลายทาง">เก็บเงินปลายทาง</option>
+                            <option value="เงินสด">เงินสด</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="moStatus" class="block text-sm font-bold text-slate-700 mb-1">สถานะ</label>
+                        <select id="moStatus" class="mo-input bg-white">
+                            <option value="รอดำเนินการ">รอดำเนินการ</option>
+                            <option value="ชำระเงินแล้ว">ชำระเงินแล้ว</option>
+                            <option value="อยู่ระหว่างจัดส่ง">อยู่ระหว่างจัดส่ง</option>
+                            <option value="จัดส่งสำเร็จ">จัดส่งสำเร็จ</option>
+                            <option value="ยกเลิก">ยกเลิก</option>
+                        </select>
+                    </div>
+                    <div id="moDateWrap">
+                        <label for="moDate" class="block text-sm font-bold text-slate-700 mb-1">วันที่-เวลาขาย</label>
+                        <input id="moDate" type="datetime-local" class="mo-input">
+                    </div>
+                </section>
+
+                <section class="space-y-2">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">หลักฐาน (สลิป / แชต / รูปของ)</h4>
+                    <div id="moProofs" class="flex flex-wrap gap-2"></div>
+                    <label class="flex items-center justify-center gap-2 border-2 border-dashed border-emerald-200 rounded-2xl px-4 py-4 text-sm font-bold text-emerald-700 bg-emerald-50/50 cursor-pointer hover:bg-emerald-50">
+                        <input id="moProofInput" type="file" accept="image/*" multiple class="hidden" onchange="addOrderProofFiles(this.files); this.value='';">
+                        📎 แนบรูป (เลือกได้หลายรูป)
+                    </label>
+                    <p class="text-[11px] text-slate-400">คอมพิวเตอร์: ก็อปรูปจาก LINE แล้วกด Ctrl+V ในหน้าต่างนี้ได้เลย · สูงสุด 10 รูป</p>
+                </section>
+
+                <section>
+                    <label for="moNote" class="block text-sm font-bold text-slate-700 mb-1">โน้ต (เห็นเฉพาะแอดมิน)</label>
+                    <textarea id="moNote" rows="2" maxlength="1000" class="mo-input" placeholder="เช่น ลูกค้าขอเปลี่ยนจาก Moon Rock เป็น Blue Dream, นัดส่ง 2 ทุ่ม"></textarea>
+                </section>
+            </div>
+            <div class="p-6 border-t bg-slate-50">
+                <button id="saveOrderBtn" onclick="saveOrderModal()"
+                    class="w-full bg-emerald-600 text-white py-3.5 rounded-xl font-bold shadow-lg hover:bg-emerald-700 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                    บันทึกออเดอร์
                 </button>
             </div>
         </div>

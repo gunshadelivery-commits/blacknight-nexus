@@ -1058,7 +1058,7 @@ function parseOrderItems(text) {
 
 function renderOrdersTable() {
     const body = document.getElementById('orderTableBody');
-    const sortedOrders = [...rawOrders].reverse();
+    const sortedOrders = [...rawOrders].reverse().filter(orderMatchesFilter);
     const totalPages = Math.max(1, Math.ceil(sortedOrders.length / ITEMS_PER_PAGE));
     if (currentPage > totalPages) currentPage = totalPages;
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -1085,7 +1085,7 @@ function renderOrdersTable() {
         const orderItems = parseOrderItems(getVal(["รายการ", "items"]));
         const rawStatus = (getVal(["สถานะ", "status"]) || "").toString().trim();
         const slip = (getVal(["ลิงก์สลิป", "slipUrl", "slip"]) || "").toString().trim();
-        const payMethod = (getVal(["วิธีชำระเงิน", "paymentMethod", "payment"]) || "").toString().trim();
+        const payMethod = orderField(order, ["ชำระเงิน", "วิธีชำระเงิน", "paymentMethod", "payment"], 8).trim();
         const isCOD = slip.includes("COD") || rawStatus.includes("เก็บเงินปลายทาง") || payMethod.includes("เก็บเงินปลายทาง");
 
         // Handle shifted columns where status holds payment method
@@ -1113,7 +1113,10 @@ function renderOrdersTable() {
             [ORDER_DONE]: t('admin.orders.delivered'),
             [ORDER_CANCELLED]: t('admin.orders.cancelled')
         }[status] || status;
-        const displayPayment = isCOD ? t('admin.orders.cod') : t('admin.orders.transfer');
+        const displayPayment = isCOD ? t('admin.orders.cod') : payMethod.includes('เงินสด') ? 'เงินสด' : t('admin.orders.transfer');
+        const channel = orderChannel(order);
+        const note = orderNote(order);
+        const proofs = orderProofList(order);
         const slipHref = safeHref(slip);
 
         return `
@@ -1138,11 +1141,20 @@ function renderOrdersTable() {
                                 </button>` : ''}
                             </li>`).join('')}
                         </ul>` : ''}
+                        ${channel || note ? `
+                        <div class="mt-2 flex flex-wrap items-start gap-1.5 text-[11px]">
+                            ${channel ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-bold">${esc(channel)}</span>` : ''}
+                            ${note ? `<span class="text-slate-500 whitespace-pre-line">📝 ${esc(note)}</span>` : ''}
+                        </div>` : ''}
+                        ${proofs.length ? `
+                        <div class="order-proofs mt-2 flex flex-wrap gap-1.5">
+                            ${proofs.map((u, pi) => safeHref(u) ? `<a href="${safeHref(u)}" target="_blank" rel="noopener noreferrer" title="หลักฐาน ${pi + 1}"><img src="${safeHref(u)}" alt="หลักฐาน ${pi + 1}" loading="lazy"></a>` : '').join('')}
+                        </div>` : ''}
                     </div>
                 </td>
                 <td class="order-total px-6 py-4 w-[120px] font-bold text-slate-700 font-mono text-sm text-right" data-label="${esc(t('admin.orders.total'))}">
                     ${total.toLocaleString()} ฿
-                    ${shippingFee ? `<div class="text-[9px] text-slate-400 font-normal">${t('admin.orders.shipping')} ${esc(shippingFee)}</div>` : ''}
+                    ${shippingFee && shippingFee !== "0" ? `<div class="text-[9px] text-slate-400 font-normal">${t('admin.orders.shipping')} ${esc(shippingFee)}</div>` : ''}
                 </td>
                 <td class="order-status px-6 py-4 w-[120px] text-center">
                     <div class="flex flex-col items-center gap-1">
@@ -1156,6 +1168,10 @@ function renderOrdersTable() {
                 </td>
                 <td class="order-actions px-6 py-4 w-[250px] text-right">
                     <div class="flex justify-end gap-2 flex-wrap">
+                        <button onclick="window.editOrderAt(${vi})"
+                                class="flex items-center gap-1.5 px-3 py-2 bg-white text-slate-700 text-xs font-bold rounded-xl border border-slate-200 hover:bg-slate-50 transition active:scale-95 shadow-sm">
+                            ✏️ แก้ไข
+                        </button>
                         <button onclick="window.printLabel(${vi})"
                                 class="flex items-center gap-1.5 px-3 py-2 bg-slate-800 text-white text-xs font-bold rounded-xl hover:bg-slate-900 transition active:scale-95 shadow-md">
                             ${t('admin.orders.print')}
@@ -1190,6 +1206,10 @@ function renderOrdersTable() {
             </tr>`;
     }).join('');
 
+    if (!visibleOrders.length) {
+        const filtered = rawOrders.length > 0;
+        body.innerHTML = `<tr><td colspan="5" class="px-6 py-10 text-center text-sm text-slate-400">${filtered ? 'ไม่พบออเดอร์ที่ตรงกับการค้นหา' : 'ยังไม่มีออเดอร์'}</td></tr>`;
+    }
     renderPagination(sortedOrders.length);
 }
 
@@ -1994,3 +2014,401 @@ window.loadBulkEditor = loadBulkEditor;
 window.bulkApplyPrice = bulkApplyPrice;
 window.bulkApplyStock = bulkApplyStock;
 window.saveAllBulk = saveAllBulk;
+
+// ============================================================
+// V33: แอดมินบันทึกออเดอร์เอง / แก้ไขออเดอร์ / แนบหลักฐาน
+// ใช้คำสั่ง addOrder / updateOrder ของ Apps Script V33 (ต้องมี ADMIN_KEY · ไม่ส่งอีเมลหาลูกค้า)
+// ============================================================
+const ORDER_GAS_MIN = 33;          // Apps Script รุ่นต่ำสุดที่มี addOrder / updateOrder
+const ORDER_MAX_PROOFS = 10;
+let orderModalMode = 'add';        // 'add' | 'edit'
+let orderEditKey = null;           // { name, slipUrl, date } ของออเดอร์ที่กำลังแก้ (ใช้ค้นแถวใน GAS)
+let orderProofs = [];              // [{ url, preview, state: 'done' | 'uploading' | 'error' }]
+let gasVersionNum = null;          // เลขรุ่น Apps Script (null = ยังไม่รู้)
+let orderProductIndex = new Map(); // "ชื่อ [ขนาด]" → { name, size, price, stock }
+
+// ค่าของคอลัมน์ในแถวออเดอร์: ชื่อหัวคอลัมน์ตรงตัว → มีคำนั้นอยู่ → ลำดับคอลัมน์
+function orderField(order, names, fallbackIdx) {
+    for (const n of names) if (order[n] !== undefined) return (order[n] ?? "").toString();
+    const keys = Object.keys(order);
+    const k = keys.find(key => names.some(n => key.toLowerCase().includes(n.toLowerCase())));
+    if (k) return (order[k] ?? "").toString();
+    return fallbackIdx === undefined ? "" : (order[keys[fallbackIdx]] ?? "").toString();
+}
+const orderProofList = (order) => orderField(order, ["หลักฐาน"]).split(/\s+/).map(u => u.trim()).filter(u => /^https:\/\//i.test(u));
+const orderNote = (order) => orderField(order, ["โน้ตแอดมิน"]).trim();
+const orderChannel = (order) => orderField(order, ["ช่องทาง"]).trim();
+function orderStatusOf(order) {
+    const raw = orderField(order, ["สถานะ", "status"], 9).trim();
+    return (raw === "" || raw === "เก็บเงินปลายทาง" || raw === "COD") ? "รอดำเนินการ" : raw;
+}
+function orderPhoneOf(order) {
+    let p = orderField(order, ["เบอร์โทร", "phone"], 2).trim();
+    if (p.length === 9 && /^\d+$/.test(p) && !p.startsWith("0")) p = "0" + p;
+    return p;
+}
+
+async function getGasVersionNum() {
+    if (gasVersionNum !== null) return gasVersionNum;
+    try {
+        const res = await fetch(`${GAS_URL}?action=checkVersion&t=${Date.now()}`);
+        const j = await res.json();
+        const m = String(j.version || "").match(/V(\d+)/i);
+        gasVersionNum = m ? parseInt(m[1], 10) : 0;
+    } catch (e) {
+        return 0; // เน็ตหลุด: ไม่จำค่า ให้ลองใหม่ครั้งหน้า
+    }
+    return gasVersionNum;
+}
+
+function buildOrderProductList() {
+    orderProductIndex = new Map();
+    const list = document.getElementById('moProductList');
+    if (!list) return;
+    const opts = [];
+    rawProducts.forEach(p => {
+        const name = (p.name || "").toString().trim();
+        if (!name) return;
+        const size = (p.size || "").toString().trim();
+        const label = size ? `${name} [${size}]` : name;
+        if (orderProductIndex.has(label)) return;
+        orderProductIndex.set(label, { name, size, price: Number(p.price) || 0, stock: p.stock });
+        opts.push(`<option value="${esc(label)}">${esc((Number(p.price) || 0).toLocaleString())} ฿ · คงเหลือ ${esc(p.stock ?? "-")}</option>`);
+    });
+    list.innerHTML = opts.join('');
+}
+
+// อ่านช่องชื่อสินค้า → { name, size, product } (product = สินค้าในร้านที่ตรง ถ้ามี)
+function parseOrderItemInput(text) {
+    const v = (text || "").toString().trim();
+    if (orderProductIndex.has(v)) { const p = orderProductIndex.get(v); return { name: p.name, size: p.size, product: p }; }
+    const lower = v.toLowerCase();
+    for (const [label, p] of orderProductIndex) if (label.toLowerCase() === lower) return { name: p.name, size: p.size, product: p };
+    const m = v.match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+    return m ? { name: m[1].trim(), size: m[2].trim(), product: null } : { name: v, size: "", product: null };
+}
+function findCatalogItem(name, size) {
+    const n = (name || "").trim().toLowerCase(), s = (size || "").trim().toLowerCase();
+    for (const p of orderProductIndex.values()) if (p.name.toLowerCase() === n && p.size.toLowerCase() === s) return p;
+    for (const p of orderProductIndex.values()) if (p.name.toLowerCase() === n && !s) return p;
+    return null;
+}
+
+function addOrderItemRow(item = {}) {
+    const wrap = document.getElementById('moItems');
+    const row = document.createElement('div');
+    row.className = 'mo-item';
+    row.innerHTML = `
+        <input class="mo-input mo-name" list="moProductList" placeholder="ชื่อสินค้า" aria-label="ชื่อสินค้า" maxlength="120">
+        <input class="mo-input mo-qty" type="number" min="1" step="1" inputmode="numeric" aria-label="จำนวน" placeholder="จำนวน">
+        <input class="mo-input mo-price" type="number" min="0" step="1" inputmode="numeric" aria-label="ราคาต่อชิ้น" placeholder="ราคา/ชิ้น">
+        <button type="button" class="mo-remove h-10 rounded-xl text-red-400 hover:text-red-600 hover:bg-red-50 font-bold" aria-label="ลบสินค้า">✕</button>
+        <div class="mo-line"></div>`;
+    const nameEl = row.querySelector('.mo-name'), qtyEl = row.querySelector('.mo-qty'), priceEl = row.querySelector('.mo-price');
+    nameEl.value = item.label || "";
+    qtyEl.value = item.qty || 1;
+    priceEl.value = item.price !== undefined && item.price !== null && item.price !== "" ? item.price : "";
+    // ราคาที่ดึงจากร้าน (ไม่ได้พิมพ์เอง) ให้เปลี่ยนตามเมื่อเลือกสินค้า/ขนาดใหม่
+    if (item.autoPrice) priceEl.dataset.auto = '1';
+    nameEl.addEventListener('input', () => {
+        const parsed = parseOrderItemInput(nameEl.value);
+        if (parsed.product && (!priceEl.value || priceEl.dataset.auto === '1')) {
+            priceEl.value = parsed.product.price;
+            priceEl.dataset.auto = '1';
+        }
+        updateOrderItemLine(row);
+        recalcOrderTotal();
+    });
+    priceEl.addEventListener('input', () => { priceEl.dataset.auto = ''; updateOrderItemLine(row); recalcOrderTotal(); });
+    qtyEl.addEventListener('input', () => { updateOrderItemLine(row); recalcOrderTotal(); });
+    row.querySelector('.mo-remove').addEventListener('click', () => { row.remove(); recalcOrderTotal(); });
+    wrap.appendChild(row);
+    updateOrderItemLine(row);
+    if (!item.label) nameEl.focus();
+}
+
+function updateOrderItemLine(row) {
+    const parsed = parseOrderItemInput(row.querySelector('.mo-name').value);
+    const qty = parseInt(row.querySelector('.mo-qty').value, 10) || 0;
+    const price = Number(row.querySelector('.mo-price').value) || 0;
+    const parts = [];
+    if (qty && price) parts.push(`= ${(qty * price).toLocaleString()} ฿`);
+    if (parsed.product) parts.push(`สินค้าในร้าน · คงเหลือ ${parsed.product.stock ?? "-"}`);
+    else if (parsed.name) parts.push('ชื่อพิมพ์เอง (ไม่อยู่ในรายการสินค้า)');
+    row.querySelector('.mo-line').textContent = parts.join(' · ');
+}
+
+function readOrderItems() {
+    return [...document.querySelectorAll('#moItems .mo-item')].map(row => {
+        const parsed = parseOrderItemInput(row.querySelector('.mo-name').value);
+        return {
+            name: parsed.name,
+            size: parsed.size,
+            qty: parseInt(row.querySelector('.mo-qty').value, 10) || 0,
+            price: Number(row.querySelector('.mo-price').value) || 0
+        };
+    }).filter(it => it.name);
+}
+
+function recalcOrderTotal(force = false) {
+    const items = readOrderItems();
+    const subtotal = items.reduce((s, it) => s + it.qty * it.price, 0);
+    const shipping = Number(document.getElementById('moShipping').value) || 0;
+    const discount = Number(document.getElementById('moDiscount').value) || 0;
+    const calc = Math.max(0, subtotal + shipping - discount);
+    const totalEl = document.getElementById('moTotal');
+    if (force === true || !totalEl.dataset.manual) {
+        totalEl.value = calc;
+        if (force === true) totalEl.dataset.manual = '';
+    }
+    const diff = totalEl.value !== "" && Number(totalEl.value) !== calc;
+    document.getElementById('moCalc').textContent = items.length
+        ? `ค่าสินค้า ${subtotal.toLocaleString()} ฿ · คำนวณได้ ${calc.toLocaleString()} ฿${diff ? ' (ยอดรวมที่กรอกต่างจากนี้ กด "คำนวณ" เพื่อใช้ค่านี้)' : ''}`
+        : '';
+}
+
+function renderOrderProofs() {
+    const box = document.getElementById('moProofs');
+    box.innerHTML = orderProofs.map((p, i) => `
+        <div class="mo-proof">
+            <a href="${safeHref(p.url) || '#'}" target="_blank" rel="noopener noreferrer"><img src="${esc(p.preview || p.url)}" alt="หลักฐาน ${i + 1}"></a>
+            <button type="button" onclick="removeOrderProof(${i})" aria-label="ลบรูป">✕</button>
+            ${p.state !== 'done' ? `<span class="mo-proof-state">${p.state === 'uploading' ? 'กำลังอัปโหลด…' : 'อัปโหลดไม่สำเร็จ'}</span>` : ''}
+        </div>`).join('');
+    const busy = orderProofs.some(p => p.state === 'uploading');
+    const btn = document.getElementById('saveOrderBtn');
+    if (btn && !btn.dataset.blocked) btn.disabled = busy;
+    if (btn && !btn.dataset.saving) btn.textContent = busy ? 'รออัปโหลดรูปให้เสร็จ…' : 'บันทึกออเดอร์';
+}
+
+function removeOrderProof(i) {
+    orderProofs.splice(i, 1);
+    renderOrderProofs();
+}
+
+async function addOrderProofFiles(fileList) {
+    const files = [...(fileList || [])].filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    const room = ORDER_MAX_PROOFS - orderProofs.length;
+    if (room <= 0) return showToast(`แนบได้สูงสุด ${ORDER_MAX_PROOFS} รูป`, "error");
+    if (files.length > room) showToast(`แนบได้อีก ${room} รูป รูปที่เกินไม่ถูกแนบ`, "error");
+    await Promise.all(files.slice(0, room).map(async (file) => {
+        const entry = { url: "", preview: URL.createObjectURL(file), state: 'uploading' };
+        orderProofs.push(entry);
+        renderOrderProofs();
+        try {
+            const optimized = await compressImage(file, 1600, 0.85);
+            const formData = new FormData();
+            formData.append('image', optimized);
+            const res = await fetch(getImgbbUploadUrl(), { method: 'POST', body: formData });
+            const j = await res.json();
+            if (!j.success || !j.data?.url) throw new Error("upload failed");
+            entry.url = j.data.url;
+            entry.state = 'done';
+        } catch (e) {
+            console.error("อัปโหลดหลักฐานไม่สำเร็จ:", e);
+            entry.state = 'error';
+            showToast("อัปโหลดรูปไม่สำเร็จ ลองแนบใหม่อีกครั้ง", "error");
+        }
+        renderOrderProofs();
+    }));
+}
+
+// วางรูปจากคลิปบอร์ด (ก็อปรูปจาก LINE บนคอม แล้ว Ctrl+V) ขณะหน้าต่างออเดอร์เปิดอยู่
+document.addEventListener('paste', (e) => {
+    const modal = document.getElementById('orderModal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    addOrderProofFiles(files);
+});
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const toLocalInput = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+
+async function openOrderModal(order = null) {
+    orderModalMode = order ? 'edit' : 'add';
+    orderEditKey = order ? (({ name, slip, date }) => ({ name, slipUrl: slip, date }))(orderKeyFields(order)) : null;
+    buildOrderProductList();
+
+    const $ = (id) => document.getElementById(id);
+    $('orderModalTitle').textContent = order ? 'แก้ไขออเดอร์' : 'บันทึกออเดอร์เอง';
+    $('orderModalSub').textContent = order
+        ? `ออเดอร์วันที่ ${orderKeyFields(order).date || '-'} · วันที่ขายแก้ไม่ได้`
+        : 'ออเดอร์ที่ปิดการขายใน LINE / โทร / หน้าร้าน';
+    $('moDateWrap').classList.toggle('hidden', !!order);
+    $('moItems').innerHTML = '';
+    $('moTotal').dataset.manual = '';
+    $('moPriceHint').classList.add('hidden');
+
+    if (order) {
+        const mapUrl = orderField(order, ["mapUrl", "แผนที่"], 4).trim();
+        const pay = orderField(order, ["ชำระเงิน", "วิธีชำระเงิน", "paymentMethod", "payment"], 8);
+        const slip = orderKeyFields(order).slip;
+        $('moName').value = orderKeyFields(order).name;
+        $('moPhone').value = orderPhoneOf(order);
+        $('moAddress').value = orderField(order, ["ที่อยู่", "address"], 3);
+        $('moMap').value = mapUrl === '-' ? '' : mapUrl;
+        $('moChannel').value = orderChannel(order) || 'เว็บไซต์';
+        if (!$('moChannel').value) $('moChannel').value = 'อื่นๆ';
+        $('moPayment').value = pay.includes('เงินสด') ? 'เงินสด'
+            : (pay.includes('ปลายทาง') || slip.includes('COD')) ? 'เก็บเงินปลายทาง' : 'โอนเงิน';
+        $('moStatus').value = orderStatusOf(order);
+        if (!$('moStatus').value) $('moStatus').value = 'รอดำเนินการ';
+        $('moShipping').value = orderField(order, ["ค่าส่ง"]).trim();
+        $('moDiscount').value = orderField(order, ["ส่วนลด"]).trim();
+        $('moNote').value = orderNote(order);
+        const items = parseOrderItems(orderField(order, ["รายการ", "items"], 5));
+        let subtotal = 0, allPriced = items.length > 0;
+        items.forEach(it => {
+            const p = findCatalogItem(it.name, it.size);
+            if (p && it.qty) subtotal += p.price * it.qty; else allPriced = false;
+            addOrderItemRow({ label: it.size ? `${it.name} [${it.size}]` : it.name, qty: it.qty || 1, price: p ? p.price : "", autoPrice: !!p });
+        });
+        if (!items.length) addOrderItemRow();
+        // ยอดรวมเดิมในชีตคือยอดจริงตอนขาย: ไม่คำนวณทับจนกว่าแอดมินจะกด "คำนวณ"
+        const storedTotal = parseFloat(orderField(order, ["ยอดรวม", "total"], 6)) || 0;
+        $('moTotal').value = storedTotal;
+        // ออเดอร์จากหน้าเว็บไม่มีช่องค่าส่ง (ยอดรวม = ค่าสินค้า + ค่าบริการจัดส่ง) → เติมส่วนต่างเป็นค่าส่งให้ยอดคำนวณตรงกับยอดเดิม
+        if ($('moShipping').value === '' && allPriced && storedTotal > subtotal) $('moShipping').value = storedTotal - subtotal;
+        // ยอดเดิมตรงกับที่คำนวณได้ = ให้ยอดเปลี่ยนตามเมื่อแก้สินค้า · ไม่ตรง (ราคาเปลี่ยน/ลดให้) = คงยอดเดิมไว้จนกว่าจะกด "คำนวณ"
+        const calcNow = subtotal + (Number($('moShipping').value) || 0) - (Number($('moDiscount').value) || 0);
+        $('moTotal').dataset.manual = allPriced && calcNow === storedTotal ? '' : '1';
+        $('moPriceHint').classList.toggle('hidden', !items.length);
+        orderProofs = orderProofList(order).map(url => ({ url, preview: url, state: 'done' }));
+    } else {
+        ['moName', 'moPhone', 'moAddress', 'moMap', 'moShipping', 'moDiscount', 'moNote'].forEach(id => { $(id).value = ''; });
+        $('moChannel').value = 'LINE';
+        $('moPayment').value = 'โอนเงิน';
+        $('moStatus').value = 'ชำระเงินแล้ว';
+        $('moDate').value = toLocalInput(new Date());
+        $('moTotal').value = '';
+        addOrderItemRow();
+        orderProofs = [];
+    }
+    recalcOrderTotal();
+
+    const btn = $('saveOrderBtn');
+    btn.dataset.blocked = '';
+    btn.dataset.saving = '';
+    renderOrderProofs();
+    $('orderGasNotice').classList.add('hidden');
+    $('orderModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    if (!order) $('moName').focus();
+
+    // Apps Script รุ่นก่อน V33 ยังไม่มี addOrder / updateOrder → แจ้งและปิดปุ่มบันทึก
+    const v = await getGasVersionNum();
+    if (v && v < ORDER_GAS_MIN) {
+        $('orderGasNotice').textContent = `หลังบ้าน (Apps Script) ยังเป็นรุ่น V${v} ต้องอัปเดตเป็น V${ORDER_GAS_MIN} ก่อนจึงจะบันทึกได้ (ขั้นตอนใน SETUP_BACKEND.md หัวข้อ V33)`;
+        $('orderGasNotice').classList.remove('hidden');
+        btn.dataset.blocked = '1';
+        btn.disabled = true;
+    }
+}
+
+function closeOrderModal() {
+    document.getElementById('orderModal').classList.add('hidden');
+    document.body.style.overflow = '';
+}
+
+async function saveOrderModal() {
+    const $ = (id) => document.getElementById(id);
+    const btn = $('saveOrderBtn');
+    const name = $('moName').value.trim();
+    const items = readOrderItems();
+    const totalRaw = $('moTotal').value.trim();
+    const total = Number(totalRaw);
+    if (!name) { $('moName').focus(); return showToast("กรอกชื่อลูกค้าก่อน", "error"); }
+    if (!items.length) return showToast("เพิ่มสินค้าอย่างน้อย 1 รายการ", "error");
+    if (items.some(it => it.qty < 1)) return showToast("จำนวนสินค้าต้องอย่างน้อย 1", "error");
+    if (totalRaw === '' || !isFinite(total) || total < 0) { $('moTotal').focus(); return showToast("กรอกยอดรวมให้ถูกต้อง", "error"); }
+    if (orderProofs.some(p => p.state === 'uploading')) return showToast("รออัปโหลดรูปให้เสร็จก่อน", "error");
+    const failed = orderProofs.filter(p => p.state === 'error').length;
+    if (failed && !(await customConfirm("มีรูปที่อัปโหลดไม่สำเร็จ", `${failed} รูปจะไม่ถูกบันทึก ต้องการบันทึกออเดอร์ต่อหรือไม่?`, "⚠️"))) return;
+
+    // ชื่อ/ขนาดห้ามมี , [ ] เพราะคอลัมน์ "รายการ" แยกสินค้าด้วยเครื่องหมายเหล่านี้ (รูปแบบเดียวกับออเดอร์จากหน้าร้าน)
+    const clean = (s) => s.replace(/[,\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+    const itemsText = items.map(it => `${clean(it.name)} [${clean(it.size)}] x${it.qty}`).join(', ');
+    const order = {
+        name,
+        phone: $('moPhone').value.trim(),
+        address: $('moAddress').value.trim(),
+        mapUrl: $('moMap').value.trim(),
+        items: itemsText,
+        total,
+        paymentMethod: $('moPayment').value,
+        status: $('moStatus').value,
+        channel: $('moChannel').value,
+        shipping: Number($('moShipping').value) || 0,
+        discount: Number($('moDiscount').value) || 0,
+        proofs: orderProofs.filter(p => p.state === 'done' && p.url).map(p => p.url),
+        note: $('moNote').value.trim()
+    };
+    if (orderModalMode === 'add' && $('moDate').value) {
+        const d = new Date($('moDate').value);
+        if (!isNaN(d.getTime())) order.date = d.toISOString();
+    }
+
+    btn.disabled = true;
+    btn.dataset.saving = '1';
+    btn.textContent = 'กำลังบันทึก…';
+    try {
+        const payload = orderModalMode === 'edit'
+            ? { action: "updateOrder", ...orderEditKey, order }
+            : { action: "addOrder", order };
+        const res = await fetch(GAS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: withAdminKey(payload)
+        });
+        const j = await res.json();
+        if (j.result !== "success") {
+            const err = String(j.error || "");
+            if (err.startsWith("UNKNOWN_ACTION")) throw new Error(`หลังบ้านยังไม่ได้อัปเดตเป็น V${ORDER_GAS_MIN}`);
+            if (err === "Order not found") throw new Error("หาออเดอร์นี้ในชีตไม่เจอ (อาจถูกแก้ในชีตไปแล้ว) กดรีเฟรชแล้วลองใหม่");
+            if (err === "UNAUTHORIZED") throw new Error("รหัสแอดมินหมดอายุ ออกจากระบบแล้วเข้าใหม่");
+            throw new Error(err || "บันทึกไม่สำเร็จ");
+        }
+        showToast(orderModalMode === 'edit' ? "แก้ไขออเดอร์เรียบร้อย" : "บันทึกออเดอร์เรียบร้อย", "success");
+        closeOrderModal();
+        loadData();
+    } catch (e) {
+        console.error("save order failed:", e);
+        showToast("บันทึกไม่สำเร็จ: " + e.message, "error");
+    } finally {
+        btn.dataset.saving = '';
+        renderOrderProofs();
+        if (btn.dataset.blocked) btn.disabled = true;
+    }
+}
+
+function filterOrders() {
+    currentPage = 1;
+    renderOrdersTable();
+}
+
+// ออเดอร์ที่ผ่านช่องค้นหา + ตัวกรองสถานะ
+function orderMatchesFilter(order) {
+    const status = document.getElementById('orderStatusFilter')?.value || "";
+    if (status && orderStatusOf(order) !== status) return false;
+    const q = (document.getElementById('orderSearch')?.value || "").trim().toLowerCase();
+    if (!q) return true;
+    const hay = [
+        orderKeyFields(order).name, orderPhoneOf(order),
+        orderField(order, ["ที่อยู่", "address"], 3), orderField(order, ["รายการ", "items"], 5),
+        orderNote(order), orderChannel(order)
+    ].join(' ').toLowerCase();
+    return q.split(/\s+/).every(w => hay.includes(w));
+}
+
+window.openOrderModal = () => openOrderModal();
+window.editOrderAt = (vi) => visibleOrders[vi] && openOrderModal(visibleOrders[vi]);
+window.closeOrderModal = closeOrderModal;
+window.saveOrderModal = saveOrderModal;
+window.addOrderItemRow = () => addOrderItemRow();
+window.recalcOrderTotal = recalcOrderTotal;
+window.addOrderProofFiles = addOrderProofFiles;
+window.removeOrderProof = removeOrderProof;
+window.filterOrders = filterOrders;

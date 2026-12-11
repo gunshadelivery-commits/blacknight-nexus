@@ -280,7 +280,7 @@ export function lineMessage(p, variant, t) {
 
 export function variantPriceHtml(v) {
     return `${baht(v.price)}<span class="currency">฿</span>` +
-        (v.originalPrice ? `<span style="font-size:16px;color:var(--muted);text-decoration:line-through;margin-left:8px;">${baht(v.originalPrice)} ฿</span>` : '');
+        (v.originalPrice ? `<span style="font-size:16px;color:var(--muted);text-decoration:line-through;margin-left:8px;">${baht(v.originalPrice)} ฿</span><span style="font-size:12px;font-weight:700;color:#1a1204;background:#e9c986;border-radius:999px;padding:3px 8px;margin-left:8px;vertical-align:middle;">-${Math.round((1 - v.price / v.originalPrice) * 100)}%</span>` : '');
 }
 
 // img(src, size) คืน URL รูปที่จะใช้จริง · lineUrlFor(message) คืนลิงก์ LINE ของร้านพร้อมข้อความ (ผู้เรียกส่งมาเพราะไฟล์นี้อ่าน config ไม่ได้)

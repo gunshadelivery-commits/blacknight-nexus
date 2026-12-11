@@ -123,6 +123,8 @@
     --panel-strong: rgba(8, 22, 15, 0.9);
     --line: rgba(208, 255, 225, 0.12);
     --line-strong: rgba(174, 255, 204, 0.24);
+    --gold: #e9c986;
+    --gold-soft: #f6e3b4;
     --mint: #8fffb7;
     --mint-strong: #49e883;
     --mint-deep: #0c9f4c;
@@ -363,7 +365,7 @@
 .eyebrow,
 .section-kicker,
 .experience-kicker {
-    color: rgba(179, 255, 205, 0.58);
+    color: rgba(233, 201, 134, 0.78);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.24em;
@@ -377,10 +379,10 @@
 }
 
 .eyebrow-dot {
-    width: 20px;
+    width: 28px;
     height: 1px;
-    background: var(--mint);
-    box-shadow: 0 0 12px rgba(143, 255, 183, 0.65);
+    background: var(--gold);
+    box-shadow: 0 0 12px rgba(233, 201, 134, 0.55);
 }
 
 .hero-heading {
@@ -396,7 +398,8 @@
 
 .hero-heading span {
     color: transparent;
-    background: linear-gradient(100deg, #effff4 0%, #a7ffc5 46%, #43dd7b 100%);
+    /* โทนพรีเมียม: เขียวเข้ม + ทองแชมเปญ (เดิมไล่สีเขียวมินต์) */
+    background: linear-gradient(100deg, #fff8e6 0%, #f1d9a0 48%, #c99b4f 100%);
     background-clip: text;
     -webkit-background-clip: text;
 }
@@ -474,7 +477,7 @@
 }
 
 .hero-signals strong {
-    color: #fff;
+    color: var(--gold-soft);
     font-size: 18px;
     line-height: 1;
     font-weight: 700;
@@ -1302,7 +1305,7 @@ body.sol-shell .category-row .category-inactive {
 
 .product-price {
     margin-top: 2px;
-    color: #fff;
+    color: var(--gold-soft);
     font-size: 22px;
     line-height: 1;
     font-weight: 750;
@@ -1311,14 +1314,43 @@ body.sol-shell .category-row .category-inactive {
 
 .product-price-row {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+}
+
+/* ราคาขายอยู่บรรทัดของตัวเองเสมอ ราคาปกติ (ขีดฆ่า) + ป้ายส่วนลดอยู่บรรทัดถัดไป กันตัวเลขตกบรรทัดบนการ์ดแคบ */
+.product-price-row .product-price {
+    flex: 0 0 100%;
+    white-space: nowrap;
+}
+
+.product-price-row .original-price {
+    white-space: nowrap;
 }
 
 .original-price {
-    color: rgba(230,244,235,0.3);
-    font-size: 9px;
+    color: rgba(230,244,235,0.42);
+    font-size: 13px;
     text-decoration: line-through;
+}
+
+.discount-badge {
+    align-self: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: #1a1204;
+    background: linear-gradient(135deg, #f6e3b4, #d9b16a);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+.save-note {
+    margin-top: 8px;
+    color: #e9c986;
+    font-size: 11px;
+    font-weight: 600;
 }
 
 .cart-item-icon {

@@ -5,8 +5,7 @@ import { getLanguage, initI18n, t } from './i18n.js';
 import { buildAnalyticsItem, buildCartItems, initAnalyticsTracking, trackEvent } from './analytics.js';
 import {
     groupProducts, sortForStorefront, strainPath, esc, jsArg, getCardPerfectFor as getPerfectFor, isPremiumProduct, firstAvailableIndex,
-    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv,
-} from './catalog.js';
+    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent } from './catalog.js';
 
 let products = [];
 const CART_KEY = 'sc_cart_v1';
@@ -399,6 +398,7 @@ function renderProducts(filter = "") {
                             </button>
                         `).join('')}
                     </div>
+                    ${bulkSavingPercent(p, variant) ? `<p class="save-note">${t('store.product.bulkSave', { percent: bulkSavingPercent(p, variant) })}</p>` : ''}
                     ${variant.stock > 0 && variant.stock <= 5 ? `<p class="stock-alert">${t('store.product.lowStock', { count: variant.stock })}</p>` : ''}
 
                     <div class="product-bottom">
@@ -406,7 +406,7 @@ function renderProducts(filter = "") {
                             <p class="product-price-label">${t('store.product.startingAt')}</p>
                             <div class="product-price-row">
                                 <p class="product-price ${premium ? 'text-amber-200' : ''}">${variant.price.toLocaleString()} ฿</p>
-                                ${variant.originalPrice ? `<span class="original-price">${variant.originalPrice.toLocaleString()} ฿</span>` : ''}
+                                ${variant.originalPrice ? `<span class="original-price">${variant.originalPrice.toLocaleString()} ฿</span>${discountPercent(variant) ? `<span class="discount-badge">-${discountPercent(variant)}%</span>` : ''}` : ''}
                             </div>
                         </div>
                         <button onclick="window.addToCart(${nameArg}, ${p.selectedVariantIdx})"

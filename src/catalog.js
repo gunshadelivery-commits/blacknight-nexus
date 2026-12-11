@@ -173,6 +173,49 @@ export function isPremiumProduct(product) {
     return hasPremiumTag || highPrice;
 }
 
+// ─── ราคาปกติ (ขีดฆ่า) และส่วนลดแพ็กใหญ่ ──────────────────────────────────────────
+// ราคาปกติใส่เป็นแท็กในคอลัมน์ tags ของแถวนั้น เช่น "ปกติ 1200" (หรือ "ราคาปกติ 1200" / "was 1200")
+// ใช้แท็กแทนคอลัมน์ใหม่ เพราะหลังบ้านเขียนแถวสินค้าทับทีละ 10 คอลัมน์ คอลัมน์ที่ 11 จะหายตอนแก้สินค้า
+// ต้องเป็นราคาที่ร้านขายจริง (ก่อนหรือหลังช่วงโปร) เท่านั้น ห้ามใส่ราคาที่ไม่เคยขาย: เป็นโฆษณาเกินจริง
+const REGULAR_PRICE_TAG = /^(?:ราคาปกติ|ปกติ|was|regular)\s*:?\s*([\d,]+(?:\.\d+)?)\s*(?:฿|บาท|thb)?$/i;
+
+export function isRegularPriceTag(tag = '') {
+    return REGULAR_PRICE_TAG.test(String(tag).trim());
+}
+
+export function regularPriceFromTags(tags = [], price = 0) {
+    for (const tag of tags) {
+        const m = String(tag).trim().match(REGULAR_PRICE_TAG);
+        if (!m) continue;
+        const value = parseFloat(m[1].replace(/,/g, ''));
+        // ราคาปกติต้องสูงกว่าราคาขายจริง ไม่งั้นไม่แสดง
+        return value > price ? value : null;
+    }
+    return null;
+}
+
+export function discountPercent(variant) {
+    if (!variant || !variant.originalPrice || !variant.price) return 0;
+    return Math.round((1 - variant.price / variant.originalPrice) * 100);
+}
+
+// จำนวนหน่วยของขนาด: "10G" → 10, "3 ขวด" → 3 · อ่านไม่ออกคืน 0
+function sizeQuantity(size = '') {
+    const m = String(size).trim().match(/^([\d.]+)\s*(g|กรัม|ขวด|ชิ้น|เล่ม|มวน)?/i);
+    return m ? parseFloat(m[1]) || 0 : 0;
+}
+
+// แพ็กใหญ่ถูกกว่าขนาดเล็กสุดกี่ % ต่อหน่วย (คิดจากราคาจริงในชีต) · น้อยกว่า 5% ไม่แสดง
+export function bulkSavingPercent(product, variant) {
+    const sized = (product.variants || []).map(v => ({ v, q: sizeQuantity(v.size) })).filter(x => x.q > 0 && x.v.price > 0);
+    if (sized.length < 2) return 0;
+    const base = sized.reduce((a, b) => (b.q < a.q ? b : a));
+    const current = sized.find(x => x.v === variant);
+    if (!current || current.q <= base.q) return 0;
+    const saving = Math.round((1 - (current.v.price / current.q) / (base.v.price / base.q)) * 100);
+    return saving >= 5 ? saving : 0;
+}
+
 // ─── แปลงแถว CSV เป็นสินค้า ─────────────────────────────────────────────────────
 // คอลัมน์ชีต: name, size, price, note, image, tags, status, stock, sold_count, category
 
@@ -189,7 +232,7 @@ export function groupProducts(rows) {
         if (!name || !String(name).trim()) return;
         const key = String(name).trim().toLowerCase();
         if (!grouped[key]) {
-            const tags = (row[5] || '').toString().split(',').map(t => t.trim()).filter(Boolean);
+            const tags = (row[5] || '').toString().split(',').map(t => t.trim()).filter(Boolean).filter(t => !isRegularPriceTag(t));
             // รูปในชีตที่เป็นชื่อไฟล์เฉยๆ (เช่น sluricane.jpg) อยู่ที่ root ของเว็บ: ทำเป็น path เต็มให้ใช้ได้จาก /strain/<slug>/
             let images = (row[4] || '').toString().split(',').map(i => i.trim()).filter(Boolean)
                 .map(i => (/^(https?:|data:|\/)/i.test(i) ? i : `/${i}`));
@@ -212,7 +255,9 @@ export function groupProducts(rows) {
         }
         const size = row[1] || 'Standard';
         const sold = parseInt(row[8]) || 0;
-        const variant = { size, price: parseFloat(row[2]) || 0, stock: parseInt(row[7]) || 0, sold_count: sold, originalPrice: null };
+        const price = parseFloat(row[2]) || 0;
+        const rowTags = (row[5] || '').toString().split(',').map(t => t.trim()).filter(Boolean);
+        const variant = { size, price, stock: parseInt(row[7]) || 0, sold_count: sold, originalPrice: regularPriceFromTags(rowTags, price) };
         // ชื่อ+ขนาดซ้ำในชีต: แถวล่างทับแถวบน
         const existingIdx = grouped[key].variants.findIndex(v => v.size === size);
         if (existingIdx >= 0) grouped[key].variants[existingIdx] = variant;

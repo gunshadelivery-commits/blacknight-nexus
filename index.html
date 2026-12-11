@@ -477,7 +477,7 @@
                     </div>
                 </div>
 
-                <div class="experience-card" aria-label="เลือกสายพันธุ์ตามช่วงเวลา" data-i18n-aria="store.flow.aria">
+                <div class="experience-card" data-mood="Hybrid" aria-label="เลือกสายพันธุ์ตามช่วงเวลา" data-i18n-aria="store.flow.aria">
                     <div class="experience-header">
                         <div>
                             <p class="experience-kicker">FIND YOUR FLOW</p>
@@ -486,27 +486,42 @@
                         <div class="live-indicator"><span></span> พร้อมส่ง</div>
                     </div>
 
-                    <div class="flow-orbit" aria-hidden="true">
-                        <div class="orbit-ring orbit-ring-one"></div>
-                        <div class="orbit-ring orbit-ring-two"></div>
-                        <div class="orbit-core brand-logo-tile"><img src="/brand-icon.png" alt="" class="brand-logo-img"></div>
-                        <span class="orbit-node node-one">S</span>
-                        <span class="orbit-node node-two">H</span>
-                        <span class="orbit-node node-three">I</span>
+                    <!-- หน้าปัดเลือกฟีล (src/flowDial.js): ลากเข็มทอง / แตะ S H I / แตะโลโก้เพื่อสุ่ม -->
+                    <div class="flow-orbit" data-flow-dial>
+                        <div class="orbit-ring orbit-ring-one" aria-hidden="true"></div>
+                        <div class="orbit-ring orbit-ring-two" aria-hidden="true"></div>
+                        <div class="flow-marker" aria-hidden="true"></div>
+                        <button type="button" class="orbit-core brand-logo-tile" data-flow-core aria-label="หมุนสุ่มสายพันธุ์ให้" data-i18n-aria="store.flow.surpriseAria"><img src="/brand-icon.png" alt="" class="brand-logo-img"></button>
+                        <div class="flow-stops" role="radiogroup" aria-label="หน้าปัดเลือกฟีล" data-i18n-aria="store.flow.dialAria">
+                            <button type="button" role="radio" class="orbit-node node-one" data-flow-stop="Sativa" aria-checked="false" tabindex="-1" aria-label="Sativa">S</button>
+                            <button type="button" role="radio" class="orbit-node node-two" data-flow-stop="Hybrid" aria-checked="true" tabindex="0" aria-label="Hybrid">H</button>
+                            <button type="button" role="radio" class="orbit-node node-three" data-flow-stop="Indica" aria-checked="false" tabindex="-1" aria-label="Indica">I</button>
+                        </div>
+                    </div>
+                    <p class="flow-hint" data-i18n="store.flow.hint">แตะโลโก้ตรงกลางเพื่อสุ่ม</p>
+
+                    <div class="flow-pick" data-flow-pick data-state="loading" aria-live="polite">
+                        <button type="button" class="flow-pick-main" data-flow-open disabled>
+                            <span class="flow-pick-thumb is-empty" aria-hidden="true"></span>
+                            <span class="flow-pick-text"><small data-i18n="store.flow.pickLoading">กำลังเลือกตัวแนะนำ...</small></span>
+                        </button>
+                        <button type="button" class="flow-pick-shuffle" data-flow-shuffle hidden>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg>
+                        </button>
                     </div>
 
                     <div class="mood-selector">
-                        <button onclick="switchCategory('Sativa'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
+                        <button data-flow-row="Sativa" onclick="switchCategory('Sativa'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
                             <span class="mood-icon">☀</span>
                             <span><strong>สดใส & โฟกัส</strong><small>Sativa</small></span>
                             <b>→</b>
                         </button>
-                        <button onclick="switchCategory('Hybrid'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
+                        <button data-flow-row="Hybrid" onclick="switchCategory('Hybrid'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
                             <span class="mood-icon">◐</span>
                             <span><strong>สมดุล & ลื่นไหล</strong><small>Hybrid</small></span>
                             <b>→</b>
                         </button>
-                        <button onclick="switchCategory('Indica'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
+                        <button data-flow-row="Indica" onclick="switchCategory('Indica'); document.getElementById('products').scrollIntoView({behavior:'smooth'})">
                             <span class="mood-icon">☾</span>
                             <span><strong>นิ่ง & ผ่อนคลาย</strong><small>Indica</small></span>
                             <b>→</b>

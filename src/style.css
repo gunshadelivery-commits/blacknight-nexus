@@ -489,13 +489,19 @@
 }
 
 .experience-card {
+    /* สีบรรยากาศตามสายที่หน้าปัดเลือก (src/flowDial.js ตั้ง data-mood): Sativa ทอง · Hybrid มิ้นต์ · Indica ม่วงจันทร์ */
+    --mood-r: 143;
+    --mood-g: 255;
+    --mood-b: 183;
     position: relative;
     overflow: hidden;
     padding: 26px;
     border-radius: 32px;
     background:
+        radial-gradient(circle at 50% 30%, rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.11), transparent 48%),
         linear-gradient(155deg, rgba(15, 39, 25, 0.84), rgba(4, 16, 10, 0.88)),
-        radial-gradient(circle at 85% 10%, rgba(143,255,183,0.18), transparent 35%);
+        radial-gradient(circle at 85% 10%, rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.18), transparent 35%);
+    transition: --mood-r 700ms ease, --mood-g 700ms ease, --mood-b 700ms ease;
     border: 1px solid rgba(206, 255, 223, 0.16);
     box-shadow: 0 40px 100px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.08);
     backdrop-filter: blur(28px) saturate(1.25);
@@ -538,35 +544,86 @@
     font-size: 9px;
 }
 
+/* ── หน้าปัด FIND YOUR FLOW (src/flowDial.js) ──
+   ตำแหน่ง S/H/I และเข็มคำนวณจากมุม (--a) + รัศมีวงนอก (--ring-r) จึงตรงกันทุกขนาดจอ */
+@property --mood-r { syntax: '<number>'; inherits: true; initial-value: 143; }
+@property --mood-g { syntax: '<number>'; inherits: true; initial-value: 255; }
+@property --mood-b { syntax: '<number>'; inherits: true; initial-value: 183; }
+
+.experience-card[data-mood="Sativa"] { --mood-r: 233; --mood-g: 201; --mood-b: 134; }
+.experience-card[data-mood="Indica"] { --mood-r: 172; --mood-g: 160; --mood-b: 255; }
+
 .flow-orbit {
+    --orbit-size: 210px;
+    --ring-r: calc(var(--orbit-size) / 2 - 20px);
     position: relative;
-    width: 210px;
-    height: 210px;
-    margin: 18px auto 14px;
+    width: var(--orbit-size);
+    height: var(--orbit-size);
+    margin: 10px auto 0;
     display: grid;
     place-items: center;
+    /* ลากเฉพาะในหน้าปัด: นิ้วบนวงนี้ไม่เลื่อนหน้า ส่วนอื่นของการ์ด/หน้าเลื่อนตามปกติ */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    cursor: grab;
+}
+
+.flow-orbit.is-dragging {
+    cursor: grabbing;
 }
 
 .orbit-ring {
     position: absolute;
     border-radius: 50%;
-    border: 1px solid rgba(143, 255, 183, 0.16);
+    border: 1px solid rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.2);
+    pointer-events: none;
 }
 
 .orbit-ring-one {
     inset: 20px;
+    box-shadow: 0 0 26px rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.08), inset 0 0 22px rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.06);
     animation: sol-orbit-spin 18s linear infinite;
 }
 
 .orbit-ring-two {
     inset: 51px;
     border-style: dashed;
+    border-color: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.14);
     animation: sol-orbit-spin 13s linear infinite reverse;
 }
 
+/* เข็มทอง: จุดหมุนอยู่กลางวง (กล่องขนาด 0) หมุนด้วย transform อย่างเดียว */
+.flow-marker {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    transform: rotate(120deg);
+    pointer-events: none;
+    will-change: transform;
+}
+
+.flow-marker::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: calc(-1 * var(--ring-r) - 6px);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #fffaf0, var(--gold) 70%);
+    box-shadow: 0 0 10px 3px rgba(233, 201, 134, 0.7), 0 0 30px 10px rgba(233, 201, 134, 0.24);
+}
+
 .orbit-core {
+    position: relative;
+    z-index: 1;
     width: 66px;
     height: 66px;
+    padding: 0;
     display: grid;
     place-items: center;
     border-radius: 22px;
@@ -575,13 +632,38 @@
     letter-spacing: -0.05em;
     background: linear-gradient(145deg, #c4ffd7, #4ce384);
     border: 1px solid rgba(255,255,255,0.6);
-    box-shadow: 0 0 70px rgba(75, 228, 132, 0.34), inset 0 1px 0 #fff;
+    box-shadow: 0 0 70px rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.34), inset 0 1px 0 #fff;
+    cursor: pointer;
+    transition: transform 220ms ease;
+}
+
+.orbit-core:hover {
+    transform: scale(1.04);
+}
+
+.orbit-core:active {
+    transform: scale(0.96);
+}
+
+.flow-orbit.is-spinning .orbit-core {
+    cursor: progress;
+}
+
+.flow-stops {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
 }
 
 .orbit-node {
     position: absolute;
+    left: 50%;
+    top: 50%;
     width: 30px;
     height: 30px;
+    margin: -15px 0 0 -15px;
+    padding: 0;
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -589,13 +671,171 @@
     font-size: 9px;
     font-weight: 800;
     background: rgba(9, 31, 19, 0.92);
-    border: 1px solid rgba(143,255,183,0.28);
+    border: 1px solid rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.3);
     box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+    transform: rotate(var(--a)) translateY(calc(-1 * var(--ring-r))) rotate(calc(-1 * var(--a)));
+    pointer-events: auto;
+    cursor: pointer;
+    transition: color 300ms ease, border-color 300ms ease, background-color 300ms ease;
 }
 
-.node-one { top: 10px; left: 90px; }
-.node-two { right: 15px; bottom: 48px; }
-.node-three { left: 18px; bottom: 42px; }
+/* พื้นที่แตะกว้างกว่าวงที่เห็น (44px) */
+.orbit-node::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+}
+
+.orbit-node[aria-checked="true"] {
+    color: var(--gold-soft);
+    border-color: rgba(233, 201, 134, 0.8);
+    background: rgba(24, 28, 16, 0.94);
+}
+
+.node-one { --a: 0deg; }
+.node-two { --a: 120deg; }
+.node-three { --a: 240deg; }
+
+.orbit-node:focus-visible,
+.orbit-core:focus-visible,
+.flow-pick-main:focus-visible,
+.flow-pick-shuffle:focus-visible {
+    outline: 2px solid var(--gold-soft);
+    outline-offset: 3px;
+}
+
+.flow-hint {
+    margin: 0 0 10px;
+    text-align: center;
+    color: rgba(226, 245, 233, 0.58);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+}
+
+/* การ์ดสินค้าแนะนำใต้หน้าปัด: สูงคงที่ ไม่ดันหน้าตอนข้อมูลมา */
+.flow-pick {
+    display: flex;
+    gap: 8px;
+    height: 64px;
+    margin-bottom: 10px;
+}
+
+.flow-pick-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 7px 12px 7px 7px;
+    text-align: left;
+    border-radius: 16px;
+    border: 1px solid rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.2);
+    background: linear-gradient(120deg, rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.08), rgba(255, 255, 255, 0.025));
+    transition: border-color 200ms ease;
+}
+
+.flow-pick-main:not(:disabled) {
+    cursor: pointer;
+}
+
+.flow-pick-main:not(:disabled):hover {
+    border-color: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.42);
+}
+
+.flow-pick.is-swapping .flow-pick-main {
+    animation: flow-pick-in 360ms ease both;
+}
+
+.flow-pick-thumb {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    color: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.85);
+    font-size: 14px;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.flow-pick-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.flow-pick[data-state="loading"] .flow-pick-thumb {
+    animation: flow-pick-breathe 1.8s ease-in-out infinite;
+}
+
+.flow-pick-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.flow-pick-text small {
+    color: rgba(226, 245, 233, 0.6);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+}
+
+.flow-pick-text strong {
+    overflow: hidden;
+    color: #f6fff8;
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.flow-pick-text .flow-pick-soon {
+    color: rgba(246, 255, 248, 0.78);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: normal;
+}
+
+.flow-pick-price {
+    color: var(--gold-soft);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.flow-pick-shuffle {
+    flex: none;
+    width: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 16px;
+    color: var(--gold-soft);
+    border: 1px solid rgba(233, 201, 134, 0.22);
+    background: rgba(233, 201, 134, 0.06);
+    transition: border-color 200ms ease, background-color 200ms ease;
+}
+
+.flow-pick-shuffle:hover {
+    border-color: rgba(233, 201, 134, 0.45);
+    background: rgba(233, 201, 134, 0.1);
+}
+
+.flow-pick-shuffle[hidden] {
+    display: none;
+}
+
+@keyframes flow-pick-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes flow-pick-breathe {
+    50% { opacity: 0.45; }
+}
 
 .mood-selector {
     display: grid;
@@ -652,6 +892,33 @@
 .mood-selector b {
     color: rgba(143,255,183,0.45);
     font-size: 13px;
+}
+
+/* แถวของสายที่หน้าปัดเลือกอยู่ */
+.experience-card[data-mood="Sativa"] [data-flow-row="Sativa"],
+.experience-card[data-mood="Hybrid"] [data-flow-row="Hybrid"],
+.experience-card[data-mood="Indica"] [data-flow-row="Indica"] {
+    border-color: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.34);
+    background: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.075);
+}
+
+.experience-card[data-mood="Sativa"] [data-flow-row="Sativa"] .mood-icon,
+.experience-card[data-mood="Hybrid"] [data-flow-row="Hybrid"] .mood-icon,
+.experience-card[data-mood="Indica"] [data-flow-row="Indica"] .mood-icon {
+    color: rgb(var(--mood-r), var(--mood-g), var(--mood-b));
+    background: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.13);
+}
+
+.experience-card[data-mood="Sativa"] [data-flow-row="Sativa"] small,
+.experience-card[data-mood="Hybrid"] [data-flow-row="Hybrid"] small,
+.experience-card[data-mood="Indica"] [data-flow-row="Indica"] small {
+    color: rgba(226, 245, 233, 0.62);
+}
+
+.experience-card[data-mood="Sativa"] [data-flow-row="Sativa"] b,
+.experience-card[data-mood="Hybrid"] [data-flow-row="Hybrid"] b,
+.experience-card[data-mood="Indica"] [data-flow-row="Indica"] b {
+    color: rgba(var(--mood-r), var(--mood-g), var(--mood-b), 0.8);
 }
 
 .discovery-section {
@@ -1632,14 +1899,9 @@ body.sol-shell .category-row .category-inactive {
     }
 
     .flow-orbit {
-        width: 180px;
-        height: 180px;
-        margin-top: 10px;
+        --orbit-size: 180px;
+        margin-top: 6px;
     }
-
-    .node-one { top: 4px; left: 75px; }
-    .node-two { right: 10px; bottom: 40px; }
-    .node-three { left: 12px; bottom: 36px; }
 
     .discovery-section {
         padding: 68px 0 74px;

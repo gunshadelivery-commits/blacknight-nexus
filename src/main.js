@@ -6,8 +6,10 @@ import { buildAnalyticsItem, buildCartItems, initAnalyticsTracking, trackEvent }
 import {
     groupProducts, sortForStorefront, strainPath, esc, jsArg, getCardPerfectFor as getPerfectFor, isPremiumProduct, firstAvailableIndex,
     IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent } from './catalog.js';
+import { initFlowDial } from './flowDial.js';
 
 let products = [];
+let flowDial = null; // หน้าปัด FIND YOUR FLOW บนหัวเว็บ (src/flowDial.js)
 const CART_KEY = 'sc_cart_v1';
 const CART_TTL = 3 * 24 * 60 * 60 * 1000; // เก็บตะกร้าไว้ 3 วัน
 
@@ -205,6 +207,8 @@ function applyCatalogCsv(csvText) {
     const sheetNames = new Set(sheetProducts.map(product => product.name.trim().toLowerCase()));
     const localDrinks = DRINK_PRODUCTS.filter(product => !sheetNames.has(product.name.trim().toLowerCase()));
     products = [...sheetProducts, ...localDrinks];
+    // ทุกครั้งที่แคตตาล็อกโหลด/รีเฟรช (cache → network, pull-to-refresh): นับจำนวนพร้อมส่ง + ตัวแนะนำบนหน้าปัดใหม่
+    flowDial?.refresh();
     return true;
 }
 
@@ -939,6 +943,13 @@ document.addEventListener('DOMContentLoaded', () => {
     initI18n();
     initAnalyticsTracking();
     initSolExperience();
+    flowDial = initFlowDial({
+        getProducts: () => products,
+        t,
+        trackEvent,
+        cardImage,
+        openProduct: name => openProductDetails(name),
+    });
     updateCartUI();
     applyCategoryFromUrl();
     loadProductsFromSheet(() => {
@@ -961,4 +972,5 @@ document.addEventListener('cf:languagechange', () => {
     renderProducts(searchInput ? searchInput.value : "");
     updateCartUI();
     updateCheckoutSummary();
+    flowDial?.relabel();
 });

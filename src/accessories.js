@@ -1,7 +1,7 @@
 import './style.css';
 import { GAS_URL, SHOP_NAME, SHOP_VERSION, buildLineUrl } from './config.js';
 import { getLanguage, t } from './i18n.js';
-import { esc, jsArg } from './catalog.js';
+import { esc, jsArg, groupProducts, isAccessory, firstAvailableIndex } from './catalog.js';
 import { buildAnalyticsItem, buildCartItems, initAnalyticsTracking, trackEvent } from './analytics.js';
 
 let products = []; // Keyed by Name
@@ -50,39 +50,11 @@ function loadProductsFromSheet() {
                 return;
             }
             
-            const grouped = {};
-            data.slice(1).forEach(row => {
-                const name = row[0];
-                const cat = row[9] || "";
-                
-                // เฉพาะหมวดหมู่ Accessories เท่านั้น
-                if (cat.toLowerCase() !== "accessories" && cat !== "อุปกรณ์") return;
-                if (!name || name.trim() === "") return;
-                
-                if (!grouped[name]) {
-                    grouped[name] = {
-                        name: name,
-                        note: row[3] || '',
-                        image: row[4] || '',
-                        category: cat,
-                        status: (row[6] || '').toString().trim(),
-                        variants: [],
-                        selectedVariantIdx: 0, // เดิมไม่ได้ตั้งค่า → variants[undefined].stock พัง หน้าอุปกรณ์ไม่แสดงสินค้าเลย
-                        totalSold: 0,
-                        aiType: cat
-                    };
-                }
-
-                const size = row[1] || 'Standard';
-                const price = parseFloat(row[2]) || 0;
-                const stock = parseInt(row[7]) || 0;
-                const sold = parseInt(row[8]) || 0;
-
-                grouped[name].variants.push({ size, price, stock, sold_count: sold });
-                grouped[name].totalSold += sold;
-            });
-
-            products = Object.values(grouped);
+            // ใช้ตัวจัดกลุ่มเดียวกับหน้าแรก: รูปหลายรูปในช่องเดียว (คั่นด้วย ,) ใช้รูปแรก
+            // และแถวที่ไม่ได้ใส่หมวดในชีต (เช่น บ้องแก้วรุ่นเก่า เครื่องบด) ก็เดาหมวดจากชื่อแบบเดียวกับหน้าแรก
+            products = groupProducts(data)
+                .filter(p => isAccessory(p.aiType) && p.aiType !== 'อื่นๆ')
+                .map(p => ({ ...p, selectedVariantIdx: firstAvailableIndex(p) }));
             renderProducts();
         })
         .catch(err => {

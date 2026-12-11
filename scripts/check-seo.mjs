@@ -160,7 +160,8 @@ async function main() {
     }
 
     // 3) หน้าอื่น: JSON-LD ต้องอ่านได้ · หน้าที่ noindex ต้องไม่อยู่ใน sitemap และไม่ประกาศ canonical
-    for (const name of ['index.html', 'accessories.html', 'login.html', 'register.html', 'strain.html', '404.html']) {
+    for (const name of ['index.html', 'accessories.html', 'login.html', 'register.html', 'strain.html', '404.html',
+        'sativa/index.html', 'indica/index.html', 'hybrid/index.html', 'pre-roll/index.html', 'accessories/index.html']) {
         const file = resolve(dist, name);
         if (!await exists(file)) continue;
         const html = await readFile(file, 'utf8');

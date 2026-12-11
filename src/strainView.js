@@ -1,7 +1,7 @@
 // หน้าสายพันธุ์: ข้อความ 4 ภาษา, SEO meta/JSON-LD และ HTML ของหน้า — ใช้ทั้งในเบราว์เซอร์ (strain.js) และตอน build (scripts/prerender.mjs)
 // ต้องรันใน Node ได้เหมือน catalog.js: ห้ามแตะ DOM และห้าม import config.js
 import {
-    SITE_URL, IMAGE_SIZES, esc, strainPath, strainUrl, isAccessory, getPerfectFor, isSoldOut, firstAvailableIndex,
+    SITE_URL, IMAGE_SIZES, esc, strainPath, strainUrl, isAccessory, getPerfectFor, isSoldOut, firstAvailableIndex, categoryPageFor,
 } from './catalog.js';
 
 export const STRAIN_I18N = {
@@ -247,7 +247,10 @@ export function buildSchema(p) {
         '@type': 'BreadcrumbList',
         itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` },
-            { '@type': 'ListItem', position: 2, name: 'Strains', item: `${SITE_URL}/#products` },
+            // ขั้นกลางชี้หน้าหมวดของสินค้า (/sativa/ ฯลฯ) ถ้ามี ไม่งั้นชี้รายการสินค้าในหน้าแรก
+            categoryPageFor(p)
+                ? { '@type': 'ListItem', position: 2, name: categoryPageFor(p).label, item: `${SITE_URL}/${categoryPageFor(p).slug}/` }
+                : { '@type': 'ListItem', position: 2, name: 'Strains', item: `${SITE_URL}/#products` },
             { '@type': 'ListItem', position: 3, name: p.name.trim(), item: strainUrl(p.slug) },
         ],
     });
@@ -302,7 +305,7 @@ export function renderStrainHtml(p, allProducts, { t, lineUrlFor, img = src => s
 
     return `
         <nav class="breadcrumb" aria-label="Breadcrumb">
-            <a href="/">${t('home')}</a> › <a href="/#products">${t('strains')}</a> › <span aria-current="page">${name}</span>
+            <a href="/">${t('home')}</a> › ${categoryPageFor(p) ? `<a href="/${categoryPageFor(p).slug}/">${esc(categoryPageFor(p).label)}</a>` : `<a href="/#products">${t('strains')}</a>`} › <span aria-current="page">${name}</span>
         </nav>
 
         <div class="hero-grid">

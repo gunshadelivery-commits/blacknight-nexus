@@ -1,6 +1,7 @@
 // Vite plugin: หลัง build เสร็จ ดึงสินค้าจาก Google Sheet แล้วสร้างไฟล์ static ให้ Google เก็บ index ได้โดยไม่ต้องรัน JS
 //   dist/strain/<slug>/index.html  หน้าสายพันธุ์ทีละตัว (title/description/JSON-LD/เนื้อหาครบ)
 //   dist/index.html                ใส่การ์ดสินค้า + ลิงก์ไปหน้าสายพันธุ์ไว้ใน #productList
+//   dist/<หมวด>/index.html         หน้าหมวด /sativa/ /indica/ /hybrid/ /pre-roll/ /accessories/ (หน้าร้านเต็มที่เปิดมาในหมวดนั้น)
 //   dist/sitemap.xml               สร้างจากสินค้าจริงในชีต
 //   dist/404.html                  หน้าสายพันธุ์แบบ dynamic สำหรับสินค้าที่เพิ่มหลัง deploy ล่าสุด
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import Papa from 'papaparse';
 import { loadEnv } from 'vite';
 import {
     SITE_URL, IMAGE_SIZES, esc, groupProducts, sortForStorefront, strainUrl, isSoldOut, isPremiumProduct, getCardPerfectFor,
-    firstAvailableIndex, isCatalogCsv,
+    firstAvailableIndex, isCatalogCsv, CATEGORY_PAGES, inCategory,
     imageKey, optimizedImage,
 } from '../src/catalog.js';
 import { buildProductImages } from './images.mjs';
@@ -118,6 +119,98 @@ function staticCard(p, index, built) {
                     </div>
                 </div>
             </div>`;
+}
+
+// ─── หน้าหมวดสินค้า ────────────────────────────────────────────────────────────
+// ข้อความหัวหน้า (H1/คำอธิบาย) มาจากคีย์ store.cat.<slug>.* ใน src/i18n.js เพื่อให้แปล 4 ภาษาได้เหมือนหน้าแรก
+const CATEGORY_SEO = {
+    sativa: {
+        title: 'ดอก Sativa ส่งด่วน อ่อนนุช สุขุมวิท · Sativa Weed Delivery Bangkok | Siam Cannabis',
+        description: 'ดอก Sativa คัดเกรดพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Sativa cannabis flower delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
+    },
+    indica: {
+        title: 'ดอก Indica ส่งด่วน อ่อนนุช สุขุมวิท · Indica Weed Delivery Bangkok | Siam Cannabis',
+        description: 'ดอก Indica คัดเกรดพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Indica cannabis flower delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
+    },
+    hybrid: {
+        title: 'ดอก Hybrid ส่งด่วน อ่อนนุช สุขุมวิท · Hybrid Weed Delivery Bangkok | Siam Cannabis',
+        description: 'ดอก Hybrid คัดเกรดพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Hybrid cannabis flower delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
+    },
+    'pre-roll': {
+        title: 'พรีโรลมวนสำเร็จ ส่งด่วน อ่อนนุช · Pre-Roll Delivery Bangkok | Siam Cannabis',
+        description: 'พรีโรลมวนสำเร็จพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Pre-rolled joints delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
+    },
+    accessories: {
+        title: 'อุปกรณ์กัญชา บ้อง กระดาษ เครื่องบด ส่งด่วน อ่อนนุช · Bongs, Papers & Grinders Bangkok | Siam Cannabis',
+        description: 'อุปกรณ์กัญชา บ้องแก้ว กระดาษมวน เครื่องบด จาก Siam Cannabis อ่อนนุช สั่งพร้อมดอกได้ในออเดอร์เดียว ส่งด่วนอ่อนนุช สุขุมวิท ประมาณ 1 ชั่วโมง · Bongs, rolling papers and grinders delivered in On Nut–Sukhumvit, Bangkok.',
+    },
+};
+
+// แทนที่ข้อความที่ต้องมีแน่ ๆ ในหน้าแรก ถ้าไม่เจอให้ build ล้ม ดีกว่าปล่อยหน้าหมวดที่ title ซ้ำหน้าแรกขึ้นเว็บ
+function swap(html, pattern, replacement, what) {
+    if (!pattern.test(html)) throw new Error(`[prerender] หน้าหมวด: ไม่พบ ${what} ใน index.html`);
+    return html.replace(pattern, replacement);
+}
+
+function categorySchema(page, url, title, items) {
+    return {
+        '@context': 'https://schema.org',
+        '@graph': [
+            {
+                '@type': 'CollectionPage',
+                '@id': `${url}#page`,
+                url,
+                name: title,
+                isPartOf: { '@id': `${SITE_URL}/#website` },
+                about: { '@id': `${SITE_URL}/#organization` },
+                mainEntity: { '@id': `${url}#list` },
+            },
+            {
+                '@type': 'ItemList',
+                '@id': `${url}#list`,
+                numberOfItems: items.length,
+                itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, name: p.name.trim(), url: strainUrl(p.slug) })),
+            },
+            {
+                '@type': 'BreadcrumbList',
+                itemListElement: [
+                    { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` },
+                    { '@type': 'ListItem', position: 2, name: page.label, item: url },
+                ],
+            },
+        ],
+    };
+}
+
+// หน้าหมวด = หน้าแรกทั้งหน้า เปลี่ยน title/description/canonical/H1 และรายการสินค้าเป็นของหมวดนั้น
+// window.__cat บอก src/main.js ให้เปิดมาที่แท็บหมวดนี้ · rawIndex คือ dist/index.html ก่อนใส่สคริปต์แปลภาษา
+function categoryPageHtml(rawIndex, page, items, built, gridTag, footerLinks) {
+    const seo = CATEGORY_SEO[page.slug];
+    const th = translations.th;
+    const url = `${SITE_URL}/${page.slug}/`;
+    const attr = value => esc(value);
+    let html = rawIndex;
+    html = swap(html, /<title>[^<]*<\/title>/, () => `<title>${esc(seo.title)}</title>`, '<title>');
+    html = swap(html, /(<meta name="description"\s+content=")[^"]*(")/, (m, a, b) => a + attr(seo.description) + b, 'meta description');
+    html = swap(html, /(<link rel="canonical" href=")[^"]*(")/, (m, a, b) => a + url + b, 'canonical');
+    html = swap(html, /(<meta property="og:url" content=")[^"]*(")/, (m, a, b) => a + url + b, 'og:url');
+    html = swap(html, /(<meta property="og:title" content=")[^"]*(")/, (m, a, b) => a + attr(seo.title) + b, 'og:title');
+    html = swap(html, /(<meta property="og:description"\s+content=")[^"]*(")/, (m, a, b) => a + attr(seo.description) + b, 'og:description');
+    html = swap(html, /(<meta property="twitter:url" content=")[^"]*(")/, (m, a, b) => a + url + b, 'twitter:url');
+    html = swap(html, /(<meta property="twitter:title" content=")[^"]*(")/, (m, a, b) => a + attr(seo.title) + b, 'twitter:title');
+    html = swap(html, /(<meta property="twitter:description"\s+content=")[^"]*(")/, (m, a, b) => a + attr(seo.description) + b, 'twitter:description');
+    html = swap(html, /(<h1 class="hero-heading">)[\s\S]*?(<\/h1>)/,
+        (m, a, b) => `${a}${esc(th[`store.cat.${page.slug}.line1`])}<br><span>${esc(th[`store.cat.${page.slug}.line2`])}</span>${b}`, 'H1');
+    html = swap(html, /<p class="hero-description"[^>]*>[\s\S]*?<\/p>/,
+        () => `<p class="hero-description" data-i18n="store.cat.${page.slug}.description">${esc(th[`store.cat.${page.slug}.description`])}</p>`, 'hero description');
+    const cards = items.map((p, i) => staticCard(p, i, built)).join('\n            ');
+    html = html.replace(gridTag, () => `<div id="productList" class="product-grid" data-ssr="1">\n            ${cards}\n            </div>`);
+    html = html.replace('<!-- ssr:category-links -->', () => footerLinks);
+    const linked = items.filter(p => p.slug && !p.isDrink);
+    const head = `<script>window.__cat=${JSON.stringify(page.slug)}</script>
+    <script type="application/ld+json" id="category-schema">${jsonForScript(categorySchema(page, url, seo.title, linked))}</script>
+    ${imageKeysScript(items.flatMap(p => p.images || []), built)}`;
+    return injectI18nBoot(html).replace('</head>', () => `${head}\n</head>`);
 }
 
 function buildSitemap(pages, strains, today) {
@@ -231,9 +324,33 @@ export function prerenderCatalog() {
             }
 
             const indexPath = resolve(dist, 'index.html');
-            const indexHtml = await readFile(indexPath, 'utf8');
+            let indexHtml = await readFile(indexPath, 'utf8');
             const gridTag = '<div id="productList" class="product-grid"></div>';
             if (!indexHtml.includes(gridTag)) throw new Error('[prerender] ไม่พบ #productList ใน index.html');
+
+            // หน้าหมวด: สร้างเฉพาะหมวดที่มีสินค้าจริง · ของที่มีขึ้นก่อน ของหมดอยู่ท้าย
+            const storefront = sortForStorefront(products);
+            const categoryPages = CATEGORY_PAGES
+                .map(page => {
+                    const inCat = storefront.filter(p => inCategory(p, page.category));
+                    return { page, items: [...inCat.filter(p => !isSoldOut(p)), ...inCat.filter(p => isSoldOut(p))] };
+                })
+                .filter(({ items }) => items.some(p => !isSoldOut(p)));
+            const footerLinks = categoryPages
+                .filter(({ page }) => page.slug !== 'accessories')
+                .map(({ page }) => `<a href="/${page.slug}/">${esc(page.label)}</a>`).join('\n                    ');
+            if (!indexHtml.includes('<!-- ssr:category-links -->')) throw new Error('[prerender] ไม่พบ ssr:category-links ใน index.html');
+            // ลิงก์ "อุปกรณ์กัญชา" ท้ายหน้า: ให้ Google ตามไปหน้าหมวดจริง (ลูกค้ากดแล้วยังสลับแท็บในหน้าเดิมเหมือนเดิมเพราะ onclick)
+            if (categoryPages.some(({ page }) => page.slug === 'accessories')) {
+                indexHtml = indexHtml.replace('href="/?cat=accessories#products"', 'href="/accessories/"');
+            }
+            for (const { page, items } of categoryPages) {
+                const dir = resolve(dist, page.slug);
+                await mkdir(dir, { recursive: true });
+                await writeFile(resolve(dir, 'index.html'), categoryPageHtml(indexHtml, page, items, built, gridTag, footerLinks));
+                basePages.push({ loc: `${SITE_URL}/${page.slug}/`, changefreq: 'daily', priority: '0.9' });
+            }
+            indexHtml = indexHtml.replace('<!-- ssr:category-links -->', () => footerLinks);
             const cards = sortForStorefront(products).map((p, i) => staticCard(p, i, built)).join('\n            ');
             const headEnd = '</head>';
             if (!indexHtml.includes(headEnd)) throw new Error('[prerender] ไม่พบ </head> ใน index.html');
@@ -242,6 +359,7 @@ export function prerenderCatalog() {
                 .replace(gridTag, () => `<div id="productList" class="product-grid" data-ssr="1">\n            ${cards}\n            </div>`));
 
             await writeFile(resolve(dist, 'sitemap.xml'), buildSitemap(basePages, strains, today));
+            console.log(`[prerender] ${categoryPages.length} หน้าหมวด (${categoryPages.map(c => c.page.slug).join(', ')})`);
             console.log(`[prerender] ${strains.length} หน้าสายพันธุ์ + การ์ด ${products.length} ใบในหน้าแรก + sitemap.xml`);
         },
     };

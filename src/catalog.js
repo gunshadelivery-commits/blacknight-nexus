@@ -173,6 +173,42 @@ export function isPremiumProduct(product) {
     return hasPremiumTag || highPrice;
 }
 
+// ─── หน้าหมวดสินค้า ────────────────────────────────────────────────────────────
+// หน้าที่สร้างตอน build (scripts/prerender.mjs): /sativa/ /indica/ /hybrid/ /pre-roll/ /accessories/
+// แต่ละหน้าคือหน้าร้านเต็ม (สั่งซื้อได้) ที่เปิดมาอยู่ในหมวดนั้น มี title/H1/รายการสินค้าของตัวเองให้ Google เก็บ
+export const CATEGORY_PAGES = [
+    { slug: 'sativa', category: 'Sativa', label: 'Sativa' },
+    { slug: 'indica', category: 'Indica', label: 'Indica' },
+    { slug: 'hybrid', category: 'Hybrid', label: 'Hybrid' },
+    { slug: 'pre-roll', category: 'Pre-roll', label: 'Pre-roll' },
+    { slug: 'accessories', category: 'อุปกรณ์', label: 'Accessories' },
+];
+
+// กติกาเดียวกับแท็บหมวดในหน้าร้าน (src/main.js)
+export function inCategory(product, category) {
+    return product.aiType === category || product.family === category;
+}
+
+// หน้าหมวดของสินค้าชิ้นนี้ (ดูประเภทสินค้าก่อน แล้วค่อยดูสายพันธุ์) · ไม่มี = null
+export function categoryPageFor(product) {
+    return CATEGORY_PAGES.find(c => product.aiType === c.category)
+        || CATEGORY_PAGES.find(c => product.family === c.category)
+        || null;
+}
+
+// ─── ของที่เสนอให้หยิบเพิ่มในตะกร้า ─────────────────────────────────────────────
+// อุปกรณ์ที่มีของและยังไม่อยู่ในตะกร้า เรียงราคาถูกก่อน (หยิบเพิ่มง่าย) · เสนอเฉพาะเมื่อในตะกร้ามีของที่ไม่ใช่อุปกรณ์
+export function cartAddOns(products = [], cart = [], limit = 3) {
+    if (!cart.length || cart.every(item => isAccessory(item.category || ''))) return [];
+    const inCart = new Set(cart.map(item => item.name));
+    return products
+        .filter(p => isAccessory(p.aiType || '') && !p.isDrink && !inCart.has(p.name) && !isSoldOut(p))
+        .map(p => ({ product: p, index: firstAvailableIndex(p) }))
+        .filter(({ product, index }) => product.variants[index] && product.variants[index].stock > 0 && product.variants[index].price > 0)
+        .sort((a, b) => a.product.variants[a.index].price - b.product.variants[b.index].price)
+        .slice(0, limit);
+}
+
 // ─── ราคาปกติ (ขีดฆ่า) และส่วนลดแพ็กใหญ่ ──────────────────────────────────────────
 // ราคาปกติใส่เป็นแท็กในคอลัมน์ tags ของแถวนั้น เช่น "ปกติ 1200" (หรือ "ราคาปกติ 1200" / "was 1200")
 // ใช้แท็กแทนคอลัมน์ใหม่ เพราะหลังบ้านเขียนแถวสินค้าทับทีละ 10 คอลัมน์ คอลัมน์ที่ 11 จะหายตอนแก้สินค้า

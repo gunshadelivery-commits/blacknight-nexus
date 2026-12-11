@@ -5,7 +5,7 @@ import { getLanguage, initI18n, t } from './i18n.js';
 import { buildAnalyticsItem, buildCartItems, initAnalyticsTracking, trackEvent } from './analytics.js';
 import {
     groupProducts, sortForStorefront, strainPath, esc, jsArg, getCardPerfectFor as getPerfectFor, isPremiumProduct, firstAvailableIndex,
-    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent } from './catalog.js';
+    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent, inCategory, cartAddOns } from './catalog.js';
 import { initFlowDial } from './flowDial.js';
 
 let products = [];
@@ -122,7 +122,7 @@ let logoClickTimeout;
 function handleLogoClick() {
     logoClickCount++;
     clearTimeout(logoClickTimeout);
-    if (logoClickCount >= 5) { window.location.href = "admin.html"; logoClickCount = 0; }
+    if (logoClickCount >= 5) { window.location.href = "/admin.html"; logoClickCount = 0; }
     logoClickTimeout = setTimeout(() => { logoClickCount = 0; }, 2000);
 }
 
@@ -293,8 +293,7 @@ function renderProducts(filter = "") {
             const matchesSearch = p.name.toLowerCase().includes(q) || (p.note && p.note.toLowerCase().includes(q));
             const matchesCategory = currentCategory === "All"
                 || (currentCategory === "พรีเมียม" && isPremiumProduct(p))
-                || p.aiType === currentCategory
-                || p.family === currentCategory;
+                || inCategory(p, currentCategory);
             return matchesSearch && matchesCategory;
         });
 
@@ -445,7 +444,8 @@ function trackSearch(term) {
 const URL_CATEGORIES = { sativa: 'Sativa', hybrid: 'Hybrid', indica: 'Indica', 'pre-roll': 'Pre-roll', accessories: 'อุปกรณ์', drinks: 'เครื่องดื่ม' };
 
 function applyCategoryFromUrl() {
-    const requested = (new URLSearchParams(window.location.search).get('cat') || '').trim().toLowerCase();
+    // หน้าหมวดที่สร้างตอน build (/sativa/ ฯลฯ) ฝาก window.__cat ไว้ใน <head> · ?cat= ในลิงก์มาก่อนเสมอ
+    const requested = (new URLSearchParams(window.location.search).get('cat') || window.__cat || '').trim().toLowerCase();
     const category = URL_CATEGORIES[requested];
     if (category) switchCategory(category);
 }
@@ -671,6 +671,24 @@ function updateCartUI() {
                     </div>
                 </div>`;
         }).join('');
+    }
+
+    // เสนออุปกรณ์ที่มีของให้หยิบเพิ่ม (ข้อมูลจริงจากชีต) — กดแล้วเข้าตะกร้าทันที
+    const addOns = cartAddOns(products, cart);
+    if (addOns.length) {
+        cartHTML += `
+                <div class="cart-addons">
+                    <p class="cart-addons-title">${t('store.cart.addOns')}</p>
+                    ${addOns.map(({ product, index }) => {
+                        const v = product.variants[index];
+                        const image = cardImage(product.image);
+                        return `<div class="cart-addon">
+                            ${image ? `<img src="${esc(image)}" alt="" width="44" height="44" loading="lazy" decoding="async">` : '<span class="cart-addon-icon" aria-hidden="true">📦</span>'}
+                            <div class="cart-addon-text"><strong>${esc(product.name)}</strong><span>${v.price.toLocaleString()} ฿</span></div>
+                            <button type="button" data-addon-name="${esc(product.name)}" data-addon-variant="${index}" aria-label="${esc(t('store.product.addAria', { name: product.name }))}">+ ${t('store.cart.addOnAdd')}</button>
+                        </div>`;
+                    }).join('')}
+                </div>`;
     }
 
     container.innerHTML = cartHTML;
@@ -943,6 +961,13 @@ document.addEventListener('DOMContentLoaded', () => {
     initI18n();
     initAnalyticsTracking();
     initSolExperience();
+    // ปุ่ม "เพิ่ม" ของรายการหยิบเพิ่มในตะกร้า (วาดใหม่ทุกครั้งที่ตะกร้าเปลี่ยน จึงฟังที่กล่องแม่ครั้งเดียว)
+    document.getElementById('cartItemsContainer')?.addEventListener('click', event => {
+        const button = event.target.closest('[data-addon-name]');
+        if (!button) return;
+        trackEvent('select_content', { content_type: 'cart_add_on', content_id: 'accessory' });
+        addToCart(button.dataset.addonName, Number(button.dataset.addonVariant) || 0);
+    });
     flowDial = initFlowDial({
         getProducts: () => products,
         t,
@@ -956,6 +981,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const searchInput = document.getElementById('searchInput');
         renderProducts(searchInput ? searchInput.value : "");
         reconcileCart();
+        updateCartUI(); // ตะกร้าที่ค้างจากครั้งก่อน: วาดใหม่หลังได้ข้อมูลสินค้า ให้รายการหยิบเพิ่มขึ้น
         const intent = sessionStorage.getItem('sc_add_intent');
         if (intent) {
             sessionStorage.removeItem('sc_add_intent');

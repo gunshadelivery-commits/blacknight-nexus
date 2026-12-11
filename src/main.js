@@ -439,7 +439,7 @@ function trackSearch(term) {
 
 // ลิงก์จากภายนอกเปิดตรงหมวดได้ เช่น /?cat=Sativa#products (ปุ่มริชเมนูใน LINE OA ใช้ลิงก์แบบนี้)
 // รับเฉพาะหมวดที่มีแท็บอยู่จริง ค่าอื่นถือว่าไม่ได้ระบุ
-const URL_CATEGORIES = { sativa: 'Sativa', hybrid: 'Hybrid', indica: 'Indica', 'pre-roll': 'Pre-roll' };
+const URL_CATEGORIES = { sativa: 'Sativa', hybrid: 'Hybrid', indica: 'Indica', 'pre-roll': 'Pre-roll', accessories: 'อุปกรณ์', drinks: 'เครื่องดื่ม' };
 
 function applyCategoryFromUrl() {
     const requested = (new URLSearchParams(window.location.search).get('cat') || '').trim().toLowerCase();

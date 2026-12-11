@@ -728,7 +728,7 @@
         </div>
     </section>
 
-    <!-- FOOTER: ลิงก์ภายใน (หน้าอุปกรณ์เดิมไม่มีลิงก์จากหน้าไหนเลย) + ช่องทางติดต่อ -->
+    <!-- FOOTER: ลิงก์ภายใน + ช่องทางติดต่อ · "อุปกรณ์กัญชา" เปิดแท็บอุปกรณ์ในหน้านี้ (หน้า accessories.html เดิมยุบรวมแล้ว) -->
     <footer class="site-footer relative z-20">
         <div class="max-w-7xl mx-auto px-4 sm:px-6">
             <div class="site-footer-grid">
@@ -738,7 +738,7 @@
                 </div>
                 <nav aria-label="Footer" data-i18n-aria="store.footer.navLabel">
                     <a href="#products" data-i18n="store.footer.allProducts">สินค้าทั้งหมด</a>
-                    <a href="/accessories.html" data-i18n="store.footer.accessories">อุปกรณ์กัญชา</a>
+                    <a href="/?cat=accessories#products" onclick="event.preventDefault(); switchCategory('อุปกรณ์'); document.getElementById('products').scrollIntoView({ behavior: 'smooth' });" data-i18n="store.footer.accessories">อุปกรณ์กัญชา</a>
                     <a href="#how-to-order" data-i18n="store.footer.howTo">วิธีสั่งซื้อและพื้นที่จัดส่ง</a>
                     <a href="#faq" data-i18n="store.footer.faq">คำถามที่พบบ่อย</a>
                     <a href="#business-profile" data-i18n="store.nav.profile">ข้อมูลร้าน</a>

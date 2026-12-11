@@ -187,11 +187,10 @@ export function prerenderCatalog() {
             const today = new Date().toISOString().slice(0, 10);
             const basePages = [
                 { loc: `${SITE_URL}/`, changefreq: 'daily', priority: '1.0' },
-                { loc: `${SITE_URL}/accessories.html`, changefreq: 'daily', priority: '0.9' },
             ];
 
             // หน้าที่ข้อความใน HTML เป็นไทย: ฝังคำแปลที่หน้านั้นใช้ + สคริปต์แปลทันที (ไม่ต้องซ่อนหน้ารอ JS)
-            for (const page of ['accessories.html', 'login.html', 'register.html']) {
+            for (const page of ['login.html', 'register.html']) {
                 const pagePath = resolve(dist, page);
                 await writeFile(pagePath, injectI18nBoot(await readFile(pagePath, 'utf8')));
             }

@@ -25,7 +25,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         admin: resolve(__dirname, 'admin.html'),
-        accessories: resolve(__dirname, 'accessories.html'),
+        accessories: resolve(__dirname, 'accessories.html'), // เหลือแค่หน้าพาไปแท็บอุปกรณ์ในหน้าแรก (ลิงก์เก่ายังใช้ได้)
         login: resolve(__dirname, 'login.html'),
         register: resolve(__dirname, 'register.html'),
         strain: resolve(__dirname, 'strain.html'),

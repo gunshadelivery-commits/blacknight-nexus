@@ -5,7 +5,7 @@ import { getLanguage, initI18n, t } from './i18n.js';
 import { buildAnalyticsItem, buildCartItems, initAnalyticsTracking, trackEvent } from './analytics.js';
 import {
     groupProducts, sortForStorefront, strainPath, esc, jsArg, getCardPerfectFor as getPerfectFor, isPremiumProduct, firstAvailableIndex,
-    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent, inCategory, cartAddOns } from './catalog.js';
+    IMAGE_SIZES, optimizedImage, parseImageKeys, isCatalogCsv, discountPercent, bulkSavingPercent, inCategory, cartAddOns, isAccessory } from './catalog.js';
 import { initFlowDial } from './flowDial.js';
 
 let products = [];
@@ -83,8 +83,9 @@ function showToast(message, type = 'success') {
     const container = document.getElementById('toast-container');
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
-    const icon = type === 'success' ? '✨' : '❌';
+    const icon = type === 'success' ? '✓' : '✕';
     const iconEl = document.createElement('span');
+    iconEl.className = 'toast-icon';
     iconEl.textContent = icon;
     const textEl = document.createElement('span');
     textEl.textContent = message; // ข้อความมีชื่อสินค้าจากชีตปน: ใส่เป็น text ไม่ใช่ HTML
@@ -390,7 +391,7 @@ function renderProducts(filter = "") {
                         <p class="product-type">${esc(p.aiType || 'FLOWER')}</p>
                         <h3 class="product-name ${premium ? 'text-amber-100' : ''}">${!p.isDrink && p.slug ? `<a href="${strainPath(p.slug)}">${nameHtml}</a>` : nameHtml}</h3>
                         <p class="product-note">${esc(p.note)}</p>
-                        ${!p.isDrink ? `<p class="perfect-for-strip">Perfect For <span>${getPerfectFor(p.family || p.aiType, p.tags).join(' / ')}</span></p>` : ''}
+                        ${!p.isDrink && !isAccessory(p.aiType || '') ? `<p class="perfect-for-strip">Perfect For <span>${getPerfectFor(p.family || p.aiType, p.tags).join(' / ')}</span></p>` : ''}
                     </div>
 
                     <div class="variant-row">
@@ -564,8 +565,8 @@ function openProductDetails(pName) {
         <div class="flex flex-col gap-3 pb-2">
             <button onclick="window.addToCart(${nameArg}, ${product.selectedVariantIdx}); window.closeProductDetails();"
                     ${isOutOfStock ? 'disabled' : ''}
-                    class="w-full ${premium ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-black' : 'bg-white text-black'} py-4 rounded-2xl font-bold hover:opacity-90 transition shadow-xl disabled:opacity-40 disabled:cursor-not-allowed text-sm">
-                ${isOutOfStock ? `❌ ${t('store.product.outOfStock')}` : (premium ? `👑 ${t('store.product.add')}` : `🛒 ${t('store.product.add')}`)}
+                    class="w-full gold-cta py-4 rounded-2xl font-bold transition shadow-xl disabled:opacity-40 disabled:cursor-not-allowed text-sm">
+                ${isOutOfStock ? t('store.product.outOfStock') : t('store.product.add')}
             </button>
             ${!isOutOfStock ? `
             <a href="${esc(buildLineUrl(lineMsg))}" target="_blank" rel="noopener"
@@ -661,7 +662,7 @@ function updateCartUI() {
                         <h4 class="font-bold text-slate-800 text-sm">${esc(item.name)}</h4>
                         <p class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">${esc(item.size)}</p>
                         <div class="flex justify-between items-center mt-2">
-                            <p class="text-indigo-600 font-bold text-sm">${(item.price * item.qty).toLocaleString()} ฿</p>
+                            <p class="text-amber-800 font-bold text-sm">${(item.price * item.qty).toLocaleString()} ฿</p>
                             <div class="flex items-center gap-1 bg-white border border-slate-200 rounded-full p-1 shadow-sm">
                                 <button onclick="window.updateQty(${idx}, -1)" class="w-7 h-7 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-600 transition active:scale-90">-</button>
                                 <span class="text-xs font-black text-slate-900 min-w-[24px] text-center">${item.qty}</span>

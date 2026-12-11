@@ -49,8 +49,8 @@
     <!-- Fonts -->
     <!-- โหลดแบบไม่บล็อกการแสดงผล: หน้าเว็บขึ้นด้วยฟอนต์ของเครื่องก่อน แล้วสลับเมื่อฟอนต์มาถึง -->
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Noto+Sans+Thai:wght@300..900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Noto+Sans+Thai:wght@300..900&display=swap" rel="stylesheet"></noscript>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Noto+Sans+Thai:wght@300..900&family=Playfair+Display:wght@500;600;700&family=Noto+Serif+Thai:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Noto+Sans+Thai:wght@300..900&family=Playfair+Display:wght@500;600;700&family=Noto+Serif+Thai:wght@500;600;700&display=swap" rel="stylesheet"></noscript>
 
     <!-- Google Analytics 4 — โหลดเฉพาะบนโดเมนจริง: เปิดจาก localhost / preview / โดเมนอื่นจะไม่ส่งข้อมูลเข้า GA4 (gtag() ยังเรียกได้ แค่ไม่ถูกส่ง) -->
     <script>
@@ -346,6 +346,22 @@
         .related-type { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--green); margin-bottom: 4px; }
         .related-name { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
         .related-price { font-size: 12px; color: var(--muted-strong); }
+        /* PREMIUM LAYER (12 ธ.ค. 2026): โทนทองแชมเปญให้ตรงกับหน้าร้าน */
+        :root { --gold: #e9c986; --gold-soft: #f6e3b4; --display: "Playfair Display", "Noto Serif Thai", Georgia, "Times New Roman", serif; }
+        html[lang^="zh"], html[lang^="ko"] { --display: inherit; }
+        .breadcrumb a { color: var(--gold); text-decoration-color: rgba(233,201,134,0.45); }
+        .strain-name { font-family: var(--display); font-size: 34px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+        .variant-btn.is-active { background: rgba(233,201,134,0.1); border-color: rgba(233,201,134,0.45); color: var(--gold-soft); }
+        .price-display { color: var(--gold-soft); }
+        .btn-primary { color: #1c1405; background: linear-gradient(135deg, #f6e3b4 0%, #e2bf7a 55%, #cfa55b 100%); border: 1px solid rgba(255,244,214,0.6); }
+        .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #fbecc6 0%, #e9c986 55%, #d6ad63 100%); }
+        .btn-primary:disabled { border-color: transparent; }
+        .language-switcher button.is-active { color: #1c1405; background: #f1d9a0; }
+        .related-card:hover { border-color: rgba(233,201,134,0.34); background: rgba(233,201,134,0.05); }
+        .related-type { color: rgba(233,201,134,0.8); }
+        .perfect-tag { background: rgba(233,201,134,0.08); color: var(--gold-soft); border-color: rgba(233,201,134,0.26); }
+        .nav-logo { font-family: var(--display); font-size: 20px; font-weight: 600; }
+        .nav-logo span { color: var(--gold); }
     </style>
 </head>
 <body>

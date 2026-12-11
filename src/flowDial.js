@@ -83,6 +83,15 @@ export function eligiblePicks(products = [], family) {
         && fromPrice(p) > 0);
 }
 
+// ตัวที่หยิบขึ้นหน้าปัด: เฉพาะครึ่งบนตามราคาเริ่มต้นของสายนั้น (ร้านวางตัวเป็นพรีเมียม)
+// มีน้อยกว่า 4 ตัวโชว์ทั้งหมด · ไม่กระทบจำนวน "พร้อมส่ง" ในแถวฟีล
+export function showcasePicks(list = []) {
+    if (list.length < 4) return list;
+    const prices = list.map(fromPrice).sort((a, b) => a - b);
+    const median = prices[Math.floor(prices.length / 2)];
+    return list.filter(p => fromPrice(p) >= median);
+}
+
 // สุ่มตัวถัดไป: ถ้ามีมากกว่า 1 ตัว จะไม่ได้ตัวเดิม (currentName) ซ้ำทันที · ว่าง = null
 export function pickNext(list = [], currentName = null, rand = Math.random) {
     if (!list.length) return null;
@@ -177,7 +186,7 @@ export function initFlowDial({ getProducts, t, trackEvent, cardImage, openProduc
     function renderPick({ fresh = false } = {}) {
         const products = getProducts() || [];
         if (!products.length) return; // ยังไม่โหลดแคตตาล็อก: คงตัวยึดที่ไว้
-        const list = eligiblePicks(products, mood);
+        const list = showcasePicks(eligiblePicks(products, mood));
         let product = fresh ? null : currentPickProduct(list);
         if (!product) product = pickNext(list, fresh ? picks[mood] : null);
         picks[mood] = product ? product.name : null;

@@ -35,8 +35,9 @@ function createAgeGateHTML() {
         max-width: 420px;
         width: 100%;
         text-align: center;
-        background: rgba(255,255,255,0.05);
-        border: 1px solid rgba(255,255,255,0.12);
+        background: linear-gradient(160deg, rgba(14,32,22,0.92), rgba(4,12,8,0.96));
+        border: 1px solid rgba(233,201,134,0.22);
+        box-shadow: 0 40px 120px rgba(0,0,0,0.6);
         border-radius: 32px;
         padding: 48px 32px;
         backdrop-filter: blur(20px);
@@ -48,20 +49,21 @@ function createAgeGateHTML() {
             <button type="button" data-language-option="zh" data-i18n-title="language.chinese" lang="zh">中文</button>
             <button type="button" data-language-option="ko" data-i18n-title="language.korean" lang="ko">한국</button>
         </div>
-        <div style="font-size: 56px; margin-bottom: 16px;">🌿</div>
-        <h2 id="age-gate-title" data-i18n="age.title" style="color: #fff; font-size: 26px; font-weight: 800; margin: 0 0 8px;">ยืนยันอายุ</h2>
+        <div style="width:72px;height:72px;margin:0 auto 20px;border-radius:22px;display:grid;place-items:center;background:#fff;border:1px solid rgba(233,201,134,0.7);box-shadow:0 0 0 6px rgba(233,201,134,0.08),0 18px 44px rgba(0,0,0,0.45);overflow:hidden;"><img src="/brand-icon.png" alt="" width="56" height="56" style="width:56px;height:56px;object-fit:contain;"></div>
+        <p style="color: rgba(233,201,134,0.8); font-size: 10px; font-weight: 700; letter-spacing: 0.24em; margin: 0 0 10px;">SIAM CANNABIS · ON NUT</p>
+        <h2 id="age-gate-title" data-i18n="age.title" class="font-display" style="color: #fff; font-size: 30px; font-weight: 600; margin: 0 0 10px;">ยืนยันอายุ</h2>
         <p style="color: rgba(255,255,255,0.6); font-size: 14px; line-height: 1.6; margin: 0 0 12px;">
             <strong data-i18n-html="age.product" style="color: rgba(255,255,255,0.85);">ผลิตภัณฑ์กัญชา<br>ดอกแท้คัดเกรด พรีโรล และอุปกรณ์</strong>
         </p>
         <p data-i18n-html="age.requirement" style="color: rgba(255,255,255,0.7); font-size: 13px; margin: 0 0 32px;">
-            จำหน่ายสำหรับผู้ที่มีอายุ <strong style="color: #4ade80;">20 ปีขึ้นไปเท่านั้น</strong><br>
+            จำหน่ายสำหรับผู้ที่มีอายุ <strong style="color: #e9c986;">20 ปีขึ้นไปเท่านั้น</strong><br>
             งดจำหน่ายแก่สตรีมีครรภ์และสตรีให้นมบุตร
         </p>
         <div style="display: flex; flex-direction: column; gap: 12px;">
             <button id="age-gate-confirm" style="
-                background: #4ade80;
-                color: #052e16;
-                border: none;
+                background: linear-gradient(135deg, #f6e3b4, #d9b36a);
+                color: #1c1405;
+                border: 1px solid rgba(255,244,214,0.6);
                 border-radius: 16px;
                 padding: 16px 24px;
                 font-size: 16px;

@@ -10,7 +10,7 @@ import Papa from 'papaparse';
 import { loadEnv } from 'vite';
 import {
     SITE_URL, IMAGE_SIZES, esc, groupProducts, sortForStorefront, strainUrl, isSoldOut, isPremiumProduct, getCardPerfectFor,
-    firstAvailableIndex, isCatalogCsv, CATEGORY_PAGES, inCategory,
+    firstAvailableIndex, isCatalogCsv, CATEGORY_PAGES, inCategory, isAccessory,
     imageKey, optimizedImage,
 } from '../src/catalog.js';
 import { buildProductImages } from './images.mjs';
@@ -106,7 +106,7 @@ function staticCard(p, index, built) {
                         <p class="product-type">${esc(p.aiType || 'FLOWER')}</p>
                         <h3 class="product-name ${premium ? 'text-amber-100' : ''}">${href ? `<a href="${href}">${name}</a>` : name}</h3>
                         <p class="product-note">${esc(p.note)}</p>
-                        ${p.isDrink ? '' : `<p class="perfect-for-strip">Perfect For <span>${getCardPerfectFor(p.family || p.aiType, p.tags).join(' / ')}</span></p>`}
+                        ${p.isDrink || isAccessory(p.aiType || '') ? '' : `<p class="perfect-for-strip">Perfect For <span>${getCardPerfectFor(p.family || p.aiType, p.tags).join(' / ')}</span></p>`}
                     </div>
                     <div class="variant-row">
                         ${p.variants.map((v, i) => `<span class="variant-chip ${i === activeIdx ? 'is-active' : ''} ${v.stock <= 0 ? 'is-empty' : ''}">${esc(v.size)}</span>`).join('')}

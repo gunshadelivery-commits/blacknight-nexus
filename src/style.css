@@ -2160,3 +2160,182 @@ body.ptr-loading #ptr-marker { display: flex; }
 /* utilities ต้องอยู่ท้ายไฟล์: คลาส Tailwind (เช่น hidden, sm:block) ต้องชนะ CSS ของ component ด้านบน
    เหมือนตอนที่ยังใช้ cdn.tailwindcss.com ซึ่งแทรก style เป็นลำดับสุดท้าย */
 @tailwind utilities;
+
+
+/* ============================================================
+   PREMIUM LAYER (12 ธ.ค. 2026) — เขียวเข้ม + ทองแชมเปญ
+   หัวข้อใช้ฟอนต์ serif (ไทย/อังกฤษ) · ปุ่มหลักสีทอง · เส้นบางแทนสีเขียวนีออน
+   วางท้ายไฟล์เพื่อทับกฎเดิมโดยไม่แตะโครงสร้าง
+   ============================================================ */
+:root {
+    --display: "Playfair Display", "Noto Serif Thai", Georgia, "Times New Roman", serif;
+    --gold-ink: #1c1405;
+    --gold-grad: linear-gradient(135deg, #f6e3b4 0%, #e2bf7a 55%, #cfa55b 100%);
+}
+/* จีน/เกาหลี: ฟอนต์ serif ของเครื่องไม่สม่ำเสมอ ใช้ฟอนต์เดิม */
+html[lang^="zh"], html[lang^="ko"] { --display: inherit; }
+
+.font-display,
+.hero-heading,
+.section-heading h2,
+.why-title,
+.how-number {
+    font-family: var(--display);
+}
+.hero-heading {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.06;
+    padding-bottom: 0.14em; /* ตัวหางของ serif (g, y, p) ไม่ให้ชนบรรทัดถัดไป */
+}
+.section-heading h2,
+.why-title {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.12;
+}
+/* มือถือ: ให้ "Top-shelf flower" อยู่บรรทัดเดียว */
+@media (max-width: 480px) {
+    html:not([lang^="zh"]):not([lang^="ko"]) .hero-heading { font-size: 11.5vw; }
+}
+html[lang^="zh"] .hero-heading, html[lang^="ko"] .hero-heading { font-weight: 700; letter-spacing: -0.035em; }
+
+/* ปุ่มหลักสีทอง ใช้ร่วมกันทุกจุดที่เป็น "ขั้นถัดไป" */
+.gold-cta,
+.primary-action {
+    color: var(--gold-ink);
+    background: var(--gold-grad);
+    border: 1px solid rgba(255, 244, 214, 0.6);
+    box-shadow: 0 16px 44px rgba(214, 170, 92, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.gold-cta { transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease; letter-spacing: 0.01em; }
+.gold-cta:hover:not(:disabled) { filter: brightness(1.05); box-shadow: 0 20px 50px rgba(214, 170, 92, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+.gold-cta:active:not(:disabled) { transform: scale(0.98); }
+.gold-cta:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+.gold-cta.btn-checkout,
+.gold-cta.btn-checkout:hover,
+.gold-cta.btn-checkout:disabled {
+    color: var(--gold-ink);
+    background: var(--gold-grad);
+}
+.gold-cta.btn-checkout { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.gold-cta:focus-visible { outline: 2px solid var(--gold-soft, #f6e3b4); outline-offset: 3px; box-shadow: none; }
+
+.secondary-action:hover {
+    border-color: rgba(233, 201, 134, 0.4);
+    background: rgba(233, 201, 134, 0.07);
+}
+.nav-link::after { background: var(--gold); }
+.cart-nav-button:hover { background: var(--gold-soft); box-shadow: 0 14px 34px rgba(214, 170, 92, 0.2); }
+
+.language-switcher button.is-active {
+    color: var(--gold-ink);
+    background: #f1d9a0;
+    box-shadow: 0 5px 16px rgba(214, 170, 92, 0.2);
+}
+
+body.sol-shell .category-row .category-active,
+body.sol-shell .category-row .tab-premium-active {
+    color: var(--gold-ink) !important;
+    background: var(--gold-grad) !important;
+    border-color: rgba(255, 244, 214, 0.55) !important;
+    box-shadow: 0 8px 22px rgba(214, 170, 92, 0.16) !important;
+}
+
+/* การ์ดสินค้า */
+.product-card { border-color: rgba(233, 201, 134, 0.1); }
+.product-card:hover { border-color: rgba(233, 201, 134, 0.34); }
+.product-type { color: rgba(233, 201, 134, 0.66); }
+.perfect-for-strip span { color: rgba(233, 201, 134, 0.88); font-weight: 700; }
+.variant-chip.is-active {
+    color: #f6e3b4;
+    border-color: rgba(233, 201, 134, 0.42);
+    background: rgba(233, 201, 134, 0.09);
+}
+.add-button {
+    color: #f1d9a0;
+    background: rgba(233, 201, 134, 0.06);
+    border: 1px solid rgba(233, 201, 134, 0.55);
+    box-shadow: none;
+    transition: transform 180ms ease, background 180ms ease, color 180ms ease;
+}
+.add-button:hover:not(:disabled) {
+    transform: scale(1.06);
+    color: var(--gold-ink);
+    background: var(--gold-grad);
+    box-shadow: 0 10px 26px rgba(214, 170, 92, 0.22);
+}
+
+/* ทำไมต้องร้านเรา */
+.why-section {
+    position: relative;
+    z-index: 1;
+    padding: 64px 16px 56px;
+    background: linear-gradient(180deg, rgba(3, 9, 7, 0) 0%, rgba(8, 22, 15, 0.72) 40%, rgba(3, 9, 7, 0) 100%);
+}
+.why-section::before,
+.why-section::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    width: min(880px, calc(100% - 32px));
+    height: 1px;
+    transform: translateX(-50%);
+    background: linear-gradient(90deg, transparent, rgba(233, 201, 134, 0.38), transparent);
+}
+.why-section::before { top: 0; }
+.why-section::after { bottom: 0; }
+.why-inner { max-width: 1040px; margin: 0 auto; }
+.why-kicker { text-align: center; margin: 0 0 10px; }
+.why-title {
+    margin: 0 auto 36px;
+    max-width: 22ch;
+    color: #f5faf6;
+    font-size: clamp(26px, 3.4vw, 40px);
+    text-align: center;
+    text-wrap: balance;
+}
+.why-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.why-card {
+    padding: 24px 22px;
+    border-radius: 20px;
+    border: 1px solid rgba(233, 201, 134, 0.16);
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
+}
+.why-icon { width: 26px; height: 26px; margin-bottom: 16px; color: var(--gold, #e9c986); }
+.why-card strong { display: block; margin-bottom: 8px; color: #f6e3b4; font-size: 15px; font-weight: 700; letter-spacing: 0.01em; }
+.why-card p { margin: 0; color: rgba(235, 247, 239, 0.74); font-size: 13.5px; line-height: 1.65; }
+
+/* ขั้นตอนสั่ง + คำถามที่พบบ่อย */
+.how-steps li, .faq-item { border-color: rgba(233, 201, 134, 0.16); }
+.how-number {
+    width: auto; height: auto; margin-bottom: 10px;
+    color: var(--gold, #e9c986); background: none; border-radius: 0;
+    font-size: 34px; font-weight: 500; line-height: 1; font-style: italic;
+}
+.how-steps h3, .faq-item h3 { font-weight: 700; }
+.faq-item summary::after { color: var(--gold, #e9c986); font-weight: 300; }
+.faq-item summary:focus-visible { outline-color: #f6e3b4; }
+
+/* ท้ายหน้า */
+.site-footer { border-top-color: rgba(233, 201, 134, 0.22); }
+.site-footer-brand { font-family: var(--display); font-size: 22px; font-weight: 600; }
+.site-footer-brand span { color: var(--gold, #e9c986); }
+.site-footer a { text-decoration: none; font-weight: 500; color: rgba(255, 255, 255, 0.8); transition: color 160ms ease; }
+.site-footer a:hover { color: #f6e3b4; }
+
+/* แจ้งเตือน + หน้าสั่งซื้อสำเร็จ */
+.toast-icon {
+    flex: none; width: 22px; height: 22px; display: grid; place-items: center;
+    border-radius: 50%; font-size: 12px; font-weight: 800; line-height: 1;
+    color: var(--gold-ink); background: var(--gold-grad);
+}
+.toast.error .toast-icon { color: #fff; background: rgba(255, 255, 255, 0.22); }
+.success-mark {
+    width: 84px; height: 84px; margin: 0 auto 24px; display: grid; place-items: center;
+    border-radius: 50%; color: #f6e3b4;
+    border: 1px solid rgba(233, 201, 134, 0.6);
+    background: radial-gradient(circle at 50% 35%, rgba(233, 201, 134, 0.18), rgba(233, 201, 134, 0.03));
+    box-shadow: 0 0 0 8px rgba(233, 201, 134, 0.06);
+}
+.success-mark svg { width: 40px; height: 40px; }

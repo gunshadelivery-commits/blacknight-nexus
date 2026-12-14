@@ -303,6 +303,7 @@ function renderProducts(filter = "") {
                 All: t('store.category.allLabel'),
                 'พรีเมียม': t('store.category.premium').replace('✦ ', ''),
                 'อุปกรณ์': t('store.category.accessories'),
+                'ใบทริม': t('store.category.trim'),
                 'เครื่องดื่ม': t('store.category.drinks').replace('🧃 ', '')
             };
             const categoryLabel = categoryLabels[currentCategory] || currentCategory;
@@ -442,7 +443,7 @@ function trackSearch(term) {
 
 // ลิงก์จากภายนอกเปิดตรงหมวดได้ เช่น /?cat=Sativa#products (ปุ่มริชเมนูใน LINE OA ใช้ลิงก์แบบนี้)
 // รับเฉพาะหมวดที่มีแท็บอยู่จริง ค่าอื่นถือว่าไม่ได้ระบุ
-const URL_CATEGORIES = { sativa: 'Sativa', hybrid: 'Hybrid', indica: 'Indica', 'pre-roll': 'Pre-roll', accessories: 'อุปกรณ์', drinks: 'เครื่องดื่ม' };
+const URL_CATEGORIES = { sativa: 'Sativa', hybrid: 'Hybrid', indica: 'Indica', trim: 'ใบทริม', 'pre-roll': 'Pre-roll', accessories: 'อุปกรณ์', drinks: 'เครื่องดื่ม' };
 
 function applyCategoryFromUrl() {
     // หน้าหมวดที่สร้างตอน build (/sativa/ ฯลฯ) ฝาก window.__cat ไว้ใน <head> · ?cat= ในลิงก์มาก่อนเสมอ
@@ -462,6 +463,12 @@ function switchCategory(cat) {
     if(activeTab) {
         activeTab.classList.remove('category-inactive');
         activeTab.classList.add('category-active');
+        // จอมือถือแถวแท็บเลื่อนแนวนอน: เลื่อนเฉพาะแถวให้แท็บที่เลือกอยู่กลางจอ (ไม่ใช้ scrollIntoView เพราะจะดึงทั้งหน้าลงมาตอนเปิดหน้าหมวด)
+        const row = activeTab.parentElement;
+        if (row && row.scrollWidth > row.clientWidth) {
+            const tabBox = activeTab.getBoundingClientRect();
+            row.scrollLeft += tabBox.left - row.getBoundingClientRect().left - (row.clientWidth - tabBox.width) / 2;
+        }
     }
     const searchInput = document.getElementById('searchInput');
     renderProducts(searchInput ? searchInput.value : "");

@@ -136,6 +136,10 @@ const CATEGORY_SEO = {
         title: 'ดอก Hybrid ส่งด่วน อ่อนนุช สุขุมวิท · Hybrid Weed Delivery Bangkok | Siam Cannabis',
         description: 'ดอก Hybrid คัดเกรดพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Hybrid cannabis flower delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
     },
+    trim: {
+        title: 'ใบทริม ใต้เครื่อง คีฟ ส่งด่วน อ่อนนุช สุขุมวิท · Cannabis Trim & Kief Delivery Bangkok | Siam Cannabis',
+        description: 'ใบทริม งานใต้เครื่อง และคีฟ Indoor พร้อมส่งจาก Siam Cannabis อ่อนนุช มีแพ็กใหญ่ที่ราคาต่อกรัมถูกลง ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Cannabis trim, shake and kief delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',
+    },
     'pre-roll': {
         title: 'พรีโรลมวนสำเร็จ ส่งด่วน อ่อนนุช · Pre-Roll Delivery Bangkok | Siam Cannabis',
         description: 'พรีโรลมวนสำเร็จพร้อมส่งจาก Siam Cannabis อ่อนนุช ส่งด่วนอ่อนนุช สุขุมวิท พระโขนง อุดมสุข ประมาณ 1 ชั่วโมง จ่ายเงินตอนรับของ · Pre-rolled joints delivered in On Nut–Sukhumvit, Bangkok. Age 20+.',

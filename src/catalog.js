@@ -169,29 +169,44 @@ export function isPremiumProduct(product) {
     const hasPremiumTag = product.tags && product.tags.some(t =>
         ['premium', 'พรีเมียม', 'luxury', 'brand', 'branded'].includes(t.toLowerCase())
     );
-    const highPrice = product.variants && product.variants.some(v => v.price >= 1200);
+    // ใบทริม/ใต้เครื่อง/คีฟ ราคาถึง 1,200 ได้เพราะเป็นแพ็ก 50–100G ไม่ใช่เพราะเป็นของคัดเกรด จึงไม่นับจากราคา
+    const highPrice = !isTrimProduct(product) && product.variants && product.variants.some(v => v.price >= 1200);
     return hasPremiumTag || highPrice;
 }
 
 // ─── หน้าหมวดสินค้า ────────────────────────────────────────────────────────────
-// หน้าที่สร้างตอน build (scripts/prerender.mjs): /sativa/ /indica/ /hybrid/ /pre-roll/ /accessories/
+// หน้าที่สร้างตอน build (scripts/prerender.mjs): /sativa/ /indica/ /hybrid/ /trim/ /pre-roll/ /accessories/
 // แต่ละหน้าคือหน้าร้านเต็ม (สั่งซื้อได้) ที่เปิดมาอยู่ในหมวดนั้น มี title/H1/รายการสินค้าของตัวเองให้ Google เก็บ
+// หมวด "ใบทริม" ของหน้าร้าน: ใบทริม งานใต้เครื่อง และคีฟ (ของแพ็กใหญ่ราคาต่อกรัมต่ำ)
+// ชีตใส่ของกลุ่มนี้ไว้หลายแบบ: category = trim · ชื่อขึ้นต้นว่า ใบทริม / ใต้เครื่อง / KIEF · หรือมีแท็ก ใบทริม / ใต้เครื่อง / คีฟ
+export const TRIM_CATEGORY = 'ใบทริม';
+const TRIM_WORDS = /ทริม|ใต้เครื่อง|คีฟ|\bkief\b|\btrim\b/i;
+
+export function isTrimProduct(product = {}) {
+    if (String(product.aiType || '').trim().toLowerCase() === 'trim') return true;
+    return TRIM_WORDS.test(product.name || '') || (product.tags || []).some(tag => TRIM_WORDS.test(tag));
+}
+
 export const CATEGORY_PAGES = [
     { slug: 'sativa', category: 'Sativa', label: 'Sativa' },
     { slug: 'indica', category: 'Indica', label: 'Indica' },
     { slug: 'hybrid', category: 'Hybrid', label: 'Hybrid' },
+    { slug: 'trim', category: TRIM_CATEGORY, label: 'ใบทริม' },
     { slug: 'pre-roll', category: 'Pre-roll', label: 'Pre-roll' },
     { slug: 'accessories', category: 'อุปกรณ์', label: 'Accessories' },
 ];
 
 // กติกาเดียวกับแท็บหมวดในหน้าร้าน (src/main.js)
+// ใบทริมอยู่ได้สองแท็บ: แท็บ "ใบทริม" และแท็บสายพันธุ์ของตัวเอง (Sativa/Indica/Hybrid)
 export function inCategory(product, category) {
+    if (category === TRIM_CATEGORY) return isTrimProduct(product);
     return product.aiType === category || product.family === category;
 }
 
-// หน้าหมวดของสินค้าชิ้นนี้ (ดูประเภทสินค้าก่อน แล้วค่อยดูสายพันธุ์) · ไม่มี = null
+// หน้าหมวดของสินค้าชิ้นนี้ (ใบทริมก่อน แล้วดูประเภทสินค้า แล้วค่อยดูสายพันธุ์) · ไม่มี = null
 export function categoryPageFor(product) {
-    return CATEGORY_PAGES.find(c => product.aiType === c.category)
+    return (isTrimProduct(product) && CATEGORY_PAGES.find(c => c.category === TRIM_CATEGORY))
+        || CATEGORY_PAGES.find(c => product.aiType === c.category)
         || CATEGORY_PAGES.find(c => product.family === c.category)
         || null;
 }

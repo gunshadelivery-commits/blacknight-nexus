@@ -4,7 +4,7 @@
 // ส่วนบน (ฟังก์ชันล้วน) ไม่แตะ DOM: ทดสอบใน Node ได้ · ส่วนล่าง initFlowDial() ต่อกับหน้าเว็บ
 // ใช้กติกาเดียวกับแท็บหมวดของหน้าร้าน (renderProducts ใน main.js: p.aiType === หมวด || p.family === หมวด)
 // ตัวเลขบนแถวจึงตรงกับสิ่งที่ลูกค้าเห็นหลังกดแถวนั้น (นับเฉพาะตัวที่ยังมีของ)
-import { esc, isSoldOut, isAccessory } from './catalog.js';
+import { esc, isSoldOut, isAccessory, isTrimProduct } from './catalog.js';
 
 // ─── ฟังก์ชันล้วน ───────────────────────────────────────────────────────────────
 
@@ -69,8 +69,8 @@ export function familyCounts(products = []) {
     return counts;
 }
 
-// ใบทริม/เศษดอกยังขายในแท็บตามปกติ แต่ไม่เอามาเป็น "ตัวแนะนำ" บนหน้าปัด (ร้านวางตัวเป็นพรีเมียม ตัวแนะนำควรเป็นดอก)
-const isTrim = (name = '') => /ทริม|trim|shake/i.test(name);
+// ใบทริม/ใต้เครื่อง/คีฟยังขายในแท็บตามปกติ แต่ไม่เอามาเป็น "ตัวแนะนำ" บนหน้าปัด (ร้านวางตัวเป็นพรีเมียม ตัวแนะนำควรเป็นดอก)
+// ใช้กติกาเดียวกับแท็บ "ใบทริม" (isTrimProduct) · เดิมดูแค่ชื่อ จึงหลุดตัวที่ชื่อไม่มีคำว่าทริม และตัดดอกที่ชื่อมีคำว่า shake ออกผิด
 
 // ตัวที่หยิบมาโชว์บนหน้าปัดได้: อยู่ในแท็บสายนั้น มีของ มีราคา และไม่ใช่เครื่องดื่ม/อุปกรณ์/พรีโรล
 export function eligiblePicks(products = [], family) {
@@ -79,7 +79,7 @@ export function eligiblePicks(products = [], family) {
         && !p.isDrink
         && !isAccessory(p.aiType || '')
         && !isPreRoll(p.aiType)
-        && !isTrim(p.name)
+        && !isTrimProduct(p)
         && fromPrice(p) > 0);
 }
 

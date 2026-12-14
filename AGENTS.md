@@ -45,6 +45,7 @@
 - **ข้อความจากชีต/ออเดอร์ต้องผ่าน `esc()` ก่อนใส่ `innerHTML` ในหน้า admin เสมอ** · ลิงก์ที่กดได้ใช้ `safeHref()` · ปุ่มในตารางอ้างแถวด้วย index ห้ามฝังชื่อ/สลิปลงใน `onclick`
 - **หน้าร้านอ่าน CSV / admin อ่าน-เขียน GAS** → ทั้งคู่ต้องชี้ชีตเดียวกันเสมอ
 - **Orders + Users อยู่คนละไฟล์กับ Products** → ไฟล์ส่วนตัว (Script Properties → `PRIVATE_SHEET_ID`) ไม่แชร์สาธารณะ เพราะเป็นข้อมูลลูกค้า · admin อ่านออเดอร์ผ่าน GAS `getOrders` (ต้องมี ADMIN_KEY) ห้ามกลับไปอ่านผ่าน CSV
+- **ลำดับการ์ดบนหน้าร้าน** (เจ้าของสั่ง 14 ธ.ค. 2026) อยู่ที่ `sortForStorefront()` ใน `src/catalog.js` ที่เดียว: ถูกดูมากสุด 7 วัน → ถูกใส่ตะกร้ามากสุด → ที่เหลือของใหม่ขึ้นก่อน → ใบทริม/ใต้เครื่อง/คีฟ อยู่ล่าง · หน้าร้าน (`src/main.js`) กับการ์ดที่ prerender ต้องส่ง `popular` ชุดเดียวกันเสมอ ไม่งั้นการ์ดจะสลับที่ตอนหน้าโหลด
 - **คอลัมน์ชีต Products (เรียงตามนี้):** `name, size, price, note, image, tags, status, stock, sold_count, category`
 - อย่า commit คีย์/ความลับใหม่ลง repo สาธารณะ
 
@@ -58,6 +59,8 @@
 | `src/catalog.js` | ตรรกะสินค้าที่ใช้ร่วมกันทั้งหน้าร้าน หน้าสายพันธุ์ และตอน build: จัดกลุ่มแถว CSV เป็นสินค้า, slug, จัดประเภท, `esc()`/`jsArg()` (ต้องรันใน Node ได้ ห้ามแตะ DOM/`import.meta.env`) |
 | `src/strainView.js` | ของเฉพาะหน้าสายพันธุ์: ข้อความ 4 ภาษา, SEO meta/JSON-LD, HTML ของหน้า (ใช้ทั้งเบราว์เซอร์และตอน build · ข้อจำกัดเดียวกับ catalog.js) |
 | `scripts/prerender.mjs` | Vite plugin: หลัง build ดึงชีตมาสร้าง `dist/strain/<slug>/index.html`, การ์ดสินค้าใน `dist/index.html`, `dist/sitemap.xml`, `dist/404.html` (**sitemap สร้างอัตโนมัติ ไม่ต้องแก้มือ** · สินค้าใหม่ในชีตจะได้หน้า static + เข้า sitemap เมื่อ deploy ครั้งถัดไป) |
+| `scripts/popular.mjs` + `src/popular.json` | รายชื่อสินค้ายอดนิยม 7 วัน (ดูมากสุด / ใส่ตะกร้ามากสุด) ที่ใช้จัดลำดับการ์ด: `vite.config.js` เรียก `loadPopular()` ตอนเริ่ม build ถาม Apps Script (`getPopular`, V34+) ดึงไม่ได้ = ใช้ชุดใน `src/popular.json` · ฝังเข้าโค้ดหน้าร้านเป็น `__POPULAR__` และส่งให้ prerender · ชุดเก่ากว่า 14 วันไม่ถูกใช้ |
+| `scripts/menu-images.mjs` | สร้างรูปเมนูร้านจากชีต (รูปยาวหมวดละรูป + ชุด 1080x1920 สำหรับสตอรี่) ลงโฟลเดอร์นอก repo · รันเองด้วย `node scripts/menu-images.mjs` ไม่เกี่ยวกับ build |
 | `scripts/images.mjs` | ย่อรูปสินค้าจากชีตเป็น WebP ตอน build → `dist/img/<key>-480.webp` / `-960.webp` (key = hash ของ URL รูป ดู `imageKey()` ใน catalog.js) · เปลี่ยนรูปในชีตแล้วรูปย่อจะตามเมื่อ deploy ครั้งถัดไป ระหว่างนั้นเว็บใช้ URL เดิม |
 | `src/config.js` | ชื่อร้าน + อ่านค่า `VITE_*` + helper LINE/ImgBB |
 | `src/agegate.js` | หน้ายืนยันอายุ 20+ |

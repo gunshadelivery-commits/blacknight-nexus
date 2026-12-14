@@ -195,6 +195,9 @@ function decorateForStorefront(product) {
     };
 }
 
+// รายการยอดนิยม 7 วัน ฝังมาตอน build (vite.config.js → define) · ไม่มี = เรียงของใหม่ขึ้นก่อนตามเดิม
+const POPULAR = typeof __POPULAR__ === 'undefined' ? null : __POPULAR__;
+
 function applyCatalogCsv(csvText) {
     // จัดกลุ่มแถว CSV เป็นสินค้าด้วยตัวเดียวกับหน้าสายพันธุ์และ prerender (src/catalog.js)
     const data = Papa.parse(csvText, { skipEmptyLines: true }).data || [];
@@ -203,8 +206,8 @@ function applyCatalogCsv(csvText) {
         return false;
     }
 
-    // สินค้าที่มีแท็ก new ขึ้นก่อน
-    const sheetProducts = sortForStorefront(groupProducts(data)).map(decorateForStorefront);
+    // ลำดับ: ยอดนิยม 7 วัน → ที่เหลือของใหม่ขึ้นก่อน → ใบทริม/คีฟ (ดู sortForStorefront)
+    const sheetProducts = sortForStorefront(groupProducts(data), POPULAR).map(decorateForStorefront);
     const sheetNames = new Set(sheetProducts.map(product => product.name.trim().toLowerCase()));
     const localDrinks = DRINK_PRODUCTS.filter(product => !sheetNames.has(product.name.trim().toLowerCase()));
     products = [...sheetProducts, ...localDrinks];
@@ -382,7 +385,8 @@ function renderProducts(filter = "") {
                              onerror="this.outerHTML='<span class=\\'text-3xl\\'>📦</span>';" />
                     ` : renderProductArt(p))}
                     <div class="product-badges">
-                        ${p.isDrinkPromotion ? `<span class="drink-promo-badge">✦ PROMO SET</span>` : (premium ? `<span class="premium-badge text-[8px] px-2 py-1 rounded-full">✦ SELECT</span>` : (p.tags.length ? `<span class="product-pill">${esc(p.tags[0])}</span>` : ''))}
+                        ${p.isPopular ? `<span class="product-pill popular">${t('store.product.popular')}</span>` : ''}
+                        ${p.isDrinkPromotion ? `<span class="drink-promo-badge">✦ PROMO SET</span>` : (premium ? `<span class="premium-badge text-[8px] px-2 py-1 rounded-full">✦ SELECT</span>` : (!p.isPopular && p.tags.length ? `<span class="product-pill">${esc(p.tags[0])}</span>` : ''))}
                         ${p.totalSold > 0 ? `<span class="product-pill sold">${t('store.product.sold', { count: p.totalSold })}</span>` : ''}
                     </div>
                     ${(isOutOfStock || isVariantOutOfStock) ? `<div class="absolute inset-0 bg-black/60 flex items-center justify-center transition-all opacity-100"><span class="bg-red-600 text-white text-[10px] font-bold px-3 py-1 rounded-full shadow-lg">OUT OF STOCK</span></div>` : ''}

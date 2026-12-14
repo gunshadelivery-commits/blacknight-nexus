@@ -93,9 +93,10 @@ function staticCard(p, index, built) {
     const loading = `width="480" height="480" decoding="async" ${index < 4 ? 'fetchpriority="high"' : 'loading="lazy"'}`;
     const image = optimizedImage(p.image, IMAGE_SIZES.card, built);
     const first = p.variants[activeIdx] || { price: 0 };
-    const badge = premium
+    const popularPill = p.isPopular ? '<span class="product-pill popular" data-i18n="store.product.popular">ยอดนิยม</span>' : '';
+    const badge = popularPill + (premium
         ? '<span class="premium-badge text-[8px] px-2 py-1 rounded-full">✦ SELECT</span>'
-        : (p.tags.length ? `<span class="product-pill">${esc(p.tags[0])}</span>` : '');
+        : (!p.isPopular && p.tags.length ? `<span class="product-pill">${esc(p.tags[0])}</span>` : ''));
     return `<div class="product-card ${p.isDrink ? 'drink-card' : 'cursor-pointer'} ${premium ? 'premium-card' : ''}">
                 <div class="product-visual">
                     ${image ? `<img src="${esc(image)}" alt="${name}" ${loading} class="${soldOut ? 'grayscale opacity-30' : ''}">` : ''}
@@ -267,7 +268,7 @@ function withFaqSchema(indexHtml) {
     return tag ? indexHtml.replace('</head>', () => `${tag}\n</head>`) : indexHtml;
 }
 
-export function prerenderCatalog() {
+export function prerenderCatalog({ popular = null } = {}) {
     let mode = 'production';
     let root = process.cwd();
     return {
@@ -333,7 +334,7 @@ export function prerenderCatalog() {
             if (!indexHtml.includes(gridTag)) throw new Error('[prerender] ไม่พบ #productList ใน index.html');
 
             // หน้าหมวด: สร้างเฉพาะหมวดที่มีสินค้าจริง · ของที่มีขึ้นก่อน ของหมดอยู่ท้าย
-            const storefront = sortForStorefront(products);
+            const storefront = sortForStorefront(products, popular);
             const categoryPages = CATEGORY_PAGES
                 .map(page => {
                     const inCat = storefront.filter(p => inCategory(p, page.category));
@@ -355,7 +356,7 @@ export function prerenderCatalog() {
                 basePages.push({ loc: `${SITE_URL}/${page.slug}/`, changefreq: 'daily', priority: '0.9' });
             }
             indexHtml = indexHtml.replace('<!-- ssr:category-links -->', () => footerLinks);
-            const cards = sortForStorefront(products).map((p, i) => staticCard(p, i, built)).join('\n            ');
+            const cards = storefront.map((p, i) => staticCard(p, i, built)).join('\n            ');
             const headEnd = '</head>';
             if (!indexHtml.includes(headEnd)) throw new Error('[prerender] ไม่พบ </head> ใน index.html');
             await writeFile(indexPath, withFaqSchema(injectI18nBoot(indexHtml))

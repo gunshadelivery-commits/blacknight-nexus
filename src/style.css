@@ -1466,6 +1466,11 @@ body.sol-shell .category-row .category-inactive {
     color: #b9ffd1;
 }
 
+.product-pill.popular {
+    color: #ffe2a6;
+    border-color: rgba(233,201,134,0.45);
+}
+
 .product-content {
     min-height: 196px;
     display: flex;

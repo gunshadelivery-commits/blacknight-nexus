@@ -328,10 +328,30 @@ export function isSoldOut(p) {
     return ['หมด', 'sold out', '0'].includes(p.status) || p.variants.every(v => v.stock <= 0);
 }
 
-// เรียงแบบเดียวกับหน้าร้าน: สินค้าที่เพิ่มล่าสุดขึ้นก่อนเสมอ (เจ้าของสั่ง 16 พ.ย. 2026: "รายการเมนูใหม่ ขึ้นด้านบนเสมอ")
-// สินค้าใหม่ต่อท้ายชีตเสมอ (หลังบ้าน/GAS แก้แถวในที่เดิม ไม่ย้ายแถว) จึงใช้ตำแหน่งแถวแรกของสินค้าในชีตเป็นลำดับการเพิ่ม
+// ─── ลำดับสินค้าบนหน้าร้าน ─────────────────────────────────────────────────────
+// เจ้าของสั่ง 14 ธ.ค. 2026: "ใบ TRIM และ KIEF อยู่ล่างๆ · ด้านบนให้แสดงสินค้าที่ถูกดูมากที่สุด 7 วัน และตามด้วยสินค้าที่ถูกใส่ตะกร้ามากที่สุด"
+//   1) สินค้าที่ถูกดูมากสุด 7 วัน ตามอันดับ   2) สินค้าที่ถูกใส่ตะกร้ามากสุด (ตัวที่ยังไม่อยู่ในข้อ 1)
+//   3) ที่เหลือ ของที่เพิ่มล่าสุดขึ้นก่อน (กติกาเดิม 16 พ.ย. 2026)   4) ใบทริม / ใต้เครื่อง / คีฟ ที่ไม่ติดอันดับ อยู่ท้ายสุด
+// อันดับมาจาก GA4 (ดู scripts/popular.mjs) เป็นชื่อสินค้าอย่างเดียว · ของหมดไม่ถูกดันขึ้นบน · ไม่มีอันดับ/อันดับเก่าเกิน 14 วัน = ข้ามข้อ 1-2
+const POPULAR_MAX_AGE_DAYS = 14;
+const nameKey = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+export function popularOrder(popular, now = Date.now()) {
+    if (!popular || !popular.updated) return [];
+    const ageDays = (now - Date.parse(popular.updated)) / 86400000;
+    if (!(ageDays <= POPULAR_MAX_AGE_DAYS)) return [];
+    return [...new Set([...(popular.viewed || []), ...(popular.carted || [])].map(nameKey).filter(Boolean))];
+}
+
+// "ของที่เพิ่มล่าสุดขึ้นก่อน": สินค้าใหม่ต่อท้ายชีตเสมอ (หลังบ้าน/GAS แก้แถวในที่เดิม ไม่ย้ายแถว) จึงใช้ตำแหน่งแถวแรกของสินค้าในชีตเป็นลำดับการเพิ่ม
 // groupProducts() คืนสินค้าตามลำดับแถวแรกที่เจอ → กลับลำดับ = ใหม่สุดก่อน · เพิ่มขนาดใหม่ให้สินค้าเดิมไม่ทำให้สินค้านั้นเด้งขึ้น
-// (แท็ก new ไม่มีผลกับลำดับแล้ว สินค้าที่ติดแท็กนี้คือกลุ่มที่เพิ่มล่าสุดก่อนหน้านี้อยู่แล้ว จึงยังอยู่ช่วงบน)
-export function sortForStorefront(products) {
-    return [...products].reverse();
+// สินค้าที่ติดอันดับจะถูกติดธง isPopular = true (การ์ดใช้แสดงป้าย "ยอดนิยม")
+export function sortForStorefront(products, popular = null) {
+    const newest = [...products].reverse();
+    const byName = new Map(newest.map(p => [nameKey(p.name), p]));
+    const top = popularOrder(popular).map(key => byName.get(key)).filter(p => p && !isSoldOut(p));
+    const promoted = new Set(top);
+    promoted.forEach(p => { p.isPopular = true; });
+    const rest = newest.filter(p => !promoted.has(p));
+    return [...promoted, ...rest.filter(p => !isTrimProduct(p)), ...rest.filter(p => isTrimProduct(p))];
 }

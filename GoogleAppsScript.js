@@ -3,7 +3,7 @@
  * 🚀 ปรับปรุง: เพิ่มระบบ Register/Login ผ่าน Sheet "Users"
  */
 
-const GAS_VERSION = "V33-MANUAL-ORDER";
+const GAS_VERSION = "V34-POPULAR";
 // ID ของ Google Sheet สินค้าของร้าน — ไฟล์เดียวกับที่หน้าร้านอ่าน CSV (ไม่ใช่ความลับ: ลิงก์ CSV ของไฟล์นี้อยู่ในหน้าเว็บอยู่แล้ว)
 // ⚠️ ห้ามเปลี่ยนเป็นค่าตัวอย่าง: ถ้า ID ผิด สคริปต์เปิดชีตไม่ได้ ออเดอร์ใหม่ ข้อมูลบัญชี และการแก้สินค้าจะล้มทั้งหมด
 // (21 พ.ย. 2026: วางไฟล์นี้ทับตอนอัปเป็น V30 ขณะบรรทัดนี้ยังเป็นค่าตัวอย่าง ทำให้หลังบ้านเปิดชีตไม่ได้)
@@ -67,7 +67,7 @@ function generateToken() {
 // รหัสแอดมินเก็บที่ Apps Script → Project Settings → Script Properties → ADMIN_KEY
 // ไม่อยู่ในโค้ด ไม่อยู่ใน repo ไม่ถูก build ลงไฟล์ JS ที่ลูกค้าโหลด
 // คำสั่งที่ไม่อยู่ในลิสต์นี้ = ต้องมีรหัสเสมอ (ของใหม่ที่เพิ่มทีหลังจึงถูกปิดไว้ก่อนโดยอัตโนมัติ)
-const PUBLIC_ACTIONS = ["checkVersion", "getProducts", "getBank", "register", "login", "log"];
+const PUBLIC_ACTIONS = ["checkVersion", "getProducts", "getBank", "getPopular", "register", "login", "log"];
 
 // ===== ผู้จำหน่ายของสินค้า (เห็นเฉพาะแอดมิน) =====
 // เก็บใน Script Properties ทีละสินค้า (key = "supplier:<ชื่อสินค้าตัวพิมพ์เล็ก>") ไม่เก็บในชีต
@@ -93,6 +93,8 @@ function doGet(e) {
     const action = e.parameter.action;
     if (!isAuthorized_(action, e.parameter.key)) return denyResponse_();
     if (action === "checkVersion") return sendResponse({ version: GAS_VERSION });
+    // V34: ชื่อสินค้ายอดนิยม 7 วัน ให้หน้าร้านใช้จัดลำดับการ์ด (สาธารณะ: มีแต่ชื่อสินค้า ไม่มีตัวเลข)
+    if (action === "getPopular") return sendResponse(getPopular_());
 
     const ss = getSS();
     if (action === "getProducts") {
@@ -696,6 +698,39 @@ function testInsights() {
   if (r.error) { Logger.log("ยังดึงสถิติไม่ได้: " + r.error + (r.detail ? " — " + r.detail : "")); return; }
   Logger.log("ผู้เข้าชม 7 วัน: " + r.totals.users + " คน · เข้าชม " + r.totals.sessions + " ครั้ง · ดูหน้า " + r.totals.views + " หน้า");
   if (r.itemsError) Logger.log("ส่วนสินค้ายังดึงไม่ได้: " + r.itemsError);
+}
+
+// ============================================================
+// V34: POPULAR — ชื่อสินค้าที่ถูกดู / ใส่ตะกร้ามากสุดช่วง 7 วัน สำหรับจัดลำดับการ์ดบนหน้าร้าน
+// เป็นคำสั่งสาธารณะ (หน้าร้าน build ตอนกลางคืนโดยไม่มี ADMIN_KEY) จึงส่งออกแค่ "ชื่อสินค้าเรียงตามอันดับ"
+// ไม่ส่งตัวเลขยอดดู ยอดคนเข้า หรือสถิติอื่นของร้าน · ใช้สิทธิ์ GA4 ชุดเดียวกับ V32 ไม่ต้องขออนุญาตเพิ่ม
+// ============================================================
+const POPULAR_CACHE_SECONDS = 21600;  // จำผลไว้ 6 ชั่วโมง (สูงสุดของ CacheService) คนนอกเรียกถี่แค่ไหนก็ไม่กินโควตา GA4
+const POPULAR_ERROR_SECONDS = 600;    // ดึงไม่ได้ก็จำไว้ 10 นาที ไม่ยิง GA4 ซ้ำทุกครั้งที่ถูกเรียก
+
+function getPopular_() {
+  const cacheKey = "popular:v34";
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+  if (cache) {
+    try {
+      const hit = cache.get(cacheKey);
+      if (hit) return JSON.parse(hit);
+    } catch (e) {}
+  }
+  const r = getInsights_("7d", false);
+  let out;
+  if (r.error || !r.items) {
+    // ไม่ส่งรายละเอียด error ออกไป (คำสั่งนี้ใครก็เรียกได้) · ดูสาเหตุจริงได้ในแท็บ Insight ของหลังบ้าน
+    out = { error: r.error || "INSIGHTS_FAILED" };
+  } else {
+    const names = list => (list || []).map(x => String(x.name || "").slice(0, 100)).filter(n => n);
+    out = { result: "success", range: "7d", updated: r.generatedAt, viewed: names(r.items.viewed), carted: names(r.items.carted) };
+  }
+  if (cache) {
+    try { cache.put(cacheKey, JSON.stringify(out), out.error ? POPULAR_ERROR_SECONDS : POPULAR_CACHE_SECONDS); } catch (e) {}
+  }
+  return out;
 }
 
 // ค่าที่มาจากหน้าร้านสาธารณะ (ชื่อ/ที่อยู่/อีเมล) ถ้าขึ้นต้นด้วย = + - @ ชีตจะตีเป็นสูตร

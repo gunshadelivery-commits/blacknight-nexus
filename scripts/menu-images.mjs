@@ -2,6 +2,8 @@
 //
 //   node scripts/menu-images.mjs [โฟลเดอร์ปลายทาง]
 //
+// ได้รูป 2 ชุด: รูปยาวหมวดละรูป (menu-*.png) และรูป 1080x1920 แบ่งหน้าสำหรับสตอรี่ (story/story-*.png)
+// หน้าสตอรี่เว้นขอบบน-ล่างไว้ให้แถบของแอป (ชื่อบัญชี / ช่องตอบกลับ) ไม่ทับรายการ
 // - อ่านสินค้าจาก VITE_SHEET_CSV_URL (ตัวเดียวกับที่หน้าร้านใช้) หรือ --csv <ไฟล์.csv>
 // - ใช้กติกาเดียวกับหน้าร้าน (src/catalog.js): จัดกลุ่มแถว เรียงของใหม่ขึ้นก่อน ตัดของหมดออก แยกใบทริม
 // - วาดด้วย Chrome แบบ headless เพื่อให้สระและวรรณยุกต์ไทยไม่เพี้ยน (ตั้ง CHROME_PATH ได้ถ้า Chrome อยู่ที่อื่น)
@@ -128,7 +130,7 @@ function rowHtml(p, sec) {
 
 function sectionHtml(sec) {
     // ความกว้างคอลัมน์ข้อมูลเสริม (THC %) คิดจากข้อความที่ยาวที่สุดของหมวดนั้น
-    const longest = sec.metaInline ? 0 : Math.max(0, ...sec.items.map(p => sec.meta(p).length));
+    const longest = sec.metaInline ? 0 : Math.max(0, ...(sec.full || sec).items.map(p => sec.meta(p).length));
     const vars = `--cols: ${Math.max(sec.columns.length, 1)}; --col: ${sec.columns.length > 3 ? 108 : 128}px; --meta: ${longest ? Math.round(longest * 11.5 + 14) : 0}px;`;
     const head = sec.columns.length
         ? `<div class="row head"><span class="name">${esc(sec.heading)}</span><span class="meta"></span>${sec.columns.map(c => `<span class="cell">${esc(c)}</span>`).join('')}</div>`
@@ -136,11 +138,8 @@ function sectionHtml(sec) {
     return `<section style="${vars}">${head}${sec.items.map(p => rowHtml(p, sec)).join('')}</section>`;
 }
 
-function pageHtml(pg, index, total, logo, lineQr) {
-    const count = pg.sections.reduce((n, s) => n + s.items.length, 0);
-    return `<!doctype html><html lang="th"><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Playfair+Display:wght@600;700&family=Noto+Serif+Thai:wght@600;700&display=swap" rel="stylesheet">
-<style>
+const FONTS = '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Playfair+Display:wght@600;700&family=Noto+Serif+Thai:wght@600;700&display=swap" rel="stylesheet">';
+const CSS = `
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { background: #030907; }
 body { width: 1080px; font-family: Inter, "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif; color: #eef7f1;
@@ -156,7 +155,7 @@ header img { width: 92px; height: 92px; border-radius: 22px; }
 .stamp strong { display: block; font-size: 22px; color: #e9c986; font-weight: 600; letter-spacing: .12em; }
 main { margin-top: 10px; }
 section + section { margin-top: 30px; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) var(--meta) repeat(var(--cols), var(--col)); align-items: center; min-height: 60px; padding: 11px 0; border-bottom: 1px solid rgba(208, 255, 225, .1); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) var(--meta) repeat(var(--cols), var(--col)); align-items: center; min-height: 60px; padding: var(--pad, 11px) 0; border-bottom: 1px solid rgba(208, 255, 225, .1); }
 .row.loose { grid-template-columns: minmax(0, 1fr) var(--meta) max-content; }
 .name { font-size: 29px; font-weight: 600; line-height: 1.25; padding-right: 14px; overflow-wrap: break-word; }
 .name em { font-style: normal; font-size: 15px; font-weight: 700; letter-spacing: .12em; color: #1c1405; background: linear-gradient(135deg, #f6e3b4, #cfa55b); border-radius: 999px; padding: 3px 10px 2px; margin-left: 12px; vertical-align: 5px; white-space: nowrap; }
@@ -174,18 +173,94 @@ footer { margin-top: 34px; padding-top: 28px; border-top: 1px solid rgba(233, 20
 .order img { width: 196px; height: 196px; border-radius: 18px; background: #fff; padding: 6px; }
 .order strong { display: block; color: #f6e3b4; font-weight: 700; font-size: 29px; }
 .note { text-align: right; font-size: 19px; line-height: 1.6; color: rgba(235, 247, 239, .5); }
-</style></head><body>
-<header>
-    <img src="${logo}" alt="">
-    <div class="brand"><p>SIAM CANNABIS · ON NUT</p><h1>${esc(pg.title)}</h1><h2>${esc(pg.kicker)} · พร้อมส่ง ${count} รายการ</h2></div>
-    <div class="stamp"><strong>MENU ${index}/${total}</strong>อัปเดต ${dateLabel}<br>ราคาเป็นบาท</div>
-</header>
-<main>${pg.sections.map(sectionHtml).join('')}</main>
-<footer>
+`;
+// หน้าสตอรี่ 1080x1920: เว้นบน-ล่างไว้ให้แถบของแอป เนื้อหาอยู่ในช่วงกลาง 1,420px
+const STORY = { width: 1080, height: 1920, top: 230, bottom: 270, rows: 1010, gap: 30 };
+const STORY_CSS = `
+html, body { height: ${STORY.height}px; overflow: hidden; }
+body { padding: ${STORY.top}px 52px ${STORY.bottom}px; display: flex; flex-direction: column; }
+header { padding-bottom: 24px; }
+header img { width: 84px; height: 84px; }
+.brand h1 { font-size: 50px; }
+.brand h2 { font-size: 23px; }
+main { flex: 1; min-height: 0; }
+footer { margin-top: 0; padding-top: 22px; }
+.order img { width: 170px; height: 170px; }
+`;
+const NOTE = 'ส่งด่วนอ่อนนุช–สุขุมวิท ประมาณ 1 ชั่วโมง · จ่ายเงินตอนรับของ<br>เปิดทุกวัน 09:00–24:00 น. · จำหน่ายเฉพาะผู้มีอายุ 20 ปีขึ้นไป<br>ราคาและของในสต็อกอาจเปลี่ยน เช็กล่าสุดได้ที่หน้าเว็บ';
+const footerHtml = lineQr => `<footer>
     <div class="order"><img src="${lineQr}" alt=""><div><strong>สแกนสั่งทาง LINE</strong>หรือ ${SITE}</div></div>
-    <div class="note">ส่งด่วนอ่อนนุช–สุขุมวิท ประมาณ 1 ชั่วโมง · จ่ายเงินตอนรับของ<br>เปิดทุกวัน 09:00–24:00 น. · จำหน่ายเฉพาะผู้มีอายุ 20 ปีขึ้นไป<br>ราคาและของในสต็อกอาจเปลี่ยน เช็กล่าสุดได้ที่หน้าเว็บ</div>
-</footer>
-<script>document.fonts.ready.then(() => { document.documentElement.dataset.height = Math.ceil(document.body.getBoundingClientRect().height); });</script>
+    <div class="note">${NOTE}</div>
+</footer>`;
+const headerHtml = (logo, title, sub, label) => `<header>
+    <img src="${logo}" alt="">
+    <div class="brand"><p>SIAM CANNABIS · ON NUT</p><h1>${esc(title)}</h1><h2>${esc(sub)}</h2></div>
+    <div class="stamp"><strong>${label}</strong>อัปเดต ${dateLabel}<br>ราคาเป็นบาท</div>
+</header>`;
+
+// รูปยาวหมวดละรูป · สคริปต์ท้ายหน้าวัดความสูงของหน้าและของแต่ละแถว (ใช้แบ่งหน้าสตอรี่)
+function pageHtml(pg, index, total, logo, lineQr) {
+    const count = pg.sections.reduce((n, s) => n + s.items.length, 0);
+    return `<!doctype html><html lang="th"><head><meta charset="utf-8">${FONTS}<style>${CSS}</style></head><body>
+${headerHtml(logo, pg.title, `${pg.kicker} · พร้อมส่ง ${count} รายการ`, `MENU ${index}/${total}`)}
+<main>${pg.sections.map(sectionHtml).join('')}</main>
+${footerHtml(lineQr)}
+<script>document.fonts.ready.then(() => {
+    const h = el => Math.ceil(el.getBoundingClientRect().height);
+    document.documentElement.dataset.rows = JSON.stringify([...document.querySelectorAll('section')].map(sec => [...sec.children].map(h)));
+    document.documentElement.dataset.height = h(document.body);
+});</script>
+</body></html>`;
+}
+
+// แบ่งรายการของหมวดหนึ่งเป็นหน้าสตอรี่ตามความสูงจริงของแต่ละแถว · หัวคอลัมน์ขึ้นซ้ำทุกหน้า
+function paginate(pg, heights, limit) {
+    const pages = [];
+    let cur = null;
+    const open = () => { cur = { parts: [], used: 0, count: 0 }; pages.push(cur); };
+    open();
+    pg.sections.forEach((sec, si) => {
+        const hasHead = !!(sec.columns.length || sec.heading);
+        const headH = hasHead ? heights[si][0] : 0;
+        const rowHs = hasHead ? heights[si].slice(1) : heights[si];
+        let part = null;
+        sec.items.forEach((item, ri) => {
+            const need = rowHs[ri] + (part ? 0 : headH + (cur.parts.length ? STORY.gap : 0));
+            if (cur.used + need > limit && cur.count) { open(); part = null; }
+            if (!part) {
+                cur.used += headH + (cur.parts.length ? STORY.gap : 0);
+                part = { ...sec, items: [], full: sec };
+                cur.parts.push(part);
+            }
+            part.items.push(item);
+            cur.used += rowHs[ri];
+            cur.count += 1;
+        });
+    });
+    return pages;
+}
+
+// แบ่งให้แต่ละหน้ายาวใกล้กัน (ไม่ให้หน้าสุดท้ายเหลือ 2-3 รายการ) ถ้าทำแล้วหน้าเพิ่มก็กลับไปใส่ให้เต็มทีละหน้า
+function storyPages(pg, heights) {
+    const total = paginate(pg, heights, Infinity)[0].used;
+    const n = Math.ceil(total / STORY.rows);
+    const even = paginate(pg, heights, Math.min(STORY.rows, Math.ceil(total / n) + 70));
+    return even.length <= n ? even : paginate(pg, heights, STORY.rows);
+}
+
+function storyHtml(pg, part, partIndex, partTotal, index, total, logo, lineQr) {
+    // หน้าที่รายการไม่เต็ม: ขยายระยะห่างแต่ละแถวเล็กน้อยให้เต็มหน้า
+    const extra = Math.max(0, Math.min(18, Math.floor((STORY.rows - part.used) / part.count)));
+    const sub = partTotal > 1 ? `${pg.kicker} · หน้า ${partIndex}/${partTotal}` : `${pg.kicker} · พร้อมส่ง ${part.count} รายการ`;
+    return `<!doctype html><html lang="th"><head><meta charset="utf-8">${FONTS}<style>${CSS}${STORY_CSS}</style></head><body style="--pad: ${11 + extra / 2}px">
+${headerHtml(logo, pg.title, sub, `MENU ${index}/${total}`)}
+<main>${part.parts.map(sectionHtml).join('')}</main>
+${footerHtml(lineQr)}
+<script>document.fonts.ready.then(() => {
+    const main = document.querySelector('main');
+    const last = main.lastElementChild.getBoundingClientRect().bottom;
+    document.documentElement.dataset.free = Math.floor(main.getBoundingClientRect().bottom - last);
+});</script>
 </body></html>`;
 }
 
@@ -224,18 +299,43 @@ const logo = `data:image/png;base64,${(await readFile(resolve(root, 'image', 'br
 const lineQr = `data:image/png;base64,${(await readFile(resolve(root, 'image', 'line-qr.png'))).toString('base64')}`;
 const bin = findChrome();
 
+const profile = resolve(work, 'profile');
+const shoot = (url, width, height, file) => {
+    chrome(bin, profile, [`--window-size=${width},${height}`, `--screenshot=${file}`], url);
+    if (!existsSync(file)) throw new Error(`Chrome ไม่ได้สร้างรูป ${file}`);
+};
+
+const stories = [];
 for (const [i, pg] of pages.entries()) {
     const htmlPath = resolve(work, `${pg.slug}.html`);
     await writeFile(htmlPath, pageHtml(pg, i + 1, pages.length, logo, lineQr));
     const url = pathToFileURL(htmlPath).href;
     // รอบแรกวัดความสูงจริงหลังฟอนต์โหลด รอบสองถ่ายรูปเต็มหน้าตามความสูงนั้น
-    const dom = chrome(bin, resolve(work, 'profile'), ['--window-size=1080,2000', '--dump-dom'], url);
+    const dom = chrome(bin, profile, ['--window-size=1080,2000', '--dump-dom'], url);
     const height = Number(dom.match(/data-height="(\d+)"/)?.[1]);
-    if (!height) throw new Error(`วัดความสูงหน้า ${pg.slug} ไม่ได้ (ฟอนต์อาจโหลดไม่ทัน ลองรันใหม่)`);
+    const rowHeights = dom.match(/data-rows="([\d,[\]]+)"/)?.[1];
+    if (!height || !rowHeights) throw new Error(`วัดความสูงหน้า ${pg.slug} ไม่ได้ (ฟอนต์อาจโหลดไม่ทัน ลองรันใหม่)`);
     const file = resolve(outDir, `menu-${i + 1}-${pg.slug}.png`);
-    chrome(bin, resolve(work, 'profile'), [`--window-size=1080,${height}`, `--screenshot=${file}`], url);
-    if (!existsSync(file)) throw new Error(`Chrome ไม่ได้สร้างรูป ${file}`);
+    shoot(url, 1080, height, file);
     const count = pg.sections.reduce((n, s) => n + s.items.length, 0);
     console.log(`${file}  (${count} รายการ, 1080x${height})`);
+    const parts = storyPages(pg, JSON.parse(rowHeights));
+    parts.forEach((part, k) => stories.push({ pg, part, partIndex: k + 1, partTotal: parts.length }));
+}
+
+// ชุดสตอรี่: ลบของเก่าในโฟลเดอร์ story ก่อน (จำนวนหน้าเปลี่ยนตามจำนวนสินค้า จะได้ไม่มีหน้าเก่าค้าง)
+const storyDir = resolve(outDir, 'story');
+await rm(storyDir, { recursive: true, force: true });
+await mkdir(storyDir, { recursive: true });
+for (const [i, st] of stories.entries()) {
+    const name = `story-${String(i + 1).padStart(2, '0')}-${st.pg.slug}${st.partTotal > 1 ? `-${st.partIndex}` : ''}`;
+    const htmlPath = resolve(work, `${name}.html`);
+    await writeFile(htmlPath, storyHtml(st.pg, st.part, st.partIndex, st.partTotal, i + 1, stories.length, logo, lineQr));
+    const url = pathToFileURL(htmlPath).href;
+    const free = Number(chrome(bin, profile, [`--window-size=${STORY.width},${STORY.height}`, '--dump-dom'], url).match(/data-free="(-?\d+)"/)?.[1]);
+    if (!(free >= 0)) throw new Error(`หน้าสตอรี่ ${name} รายการล้นหน้า (เหลือ ${free}px) ลดค่า STORY.rows แล้วรันใหม่`);
+    const file = resolve(storyDir, `${name}.png`);
+    shoot(url, STORY.width, STORY.height, file);
+    console.log(`${file}  (${st.part.count} รายการ, ${STORY.width}x${STORY.height})`);
 }
 await rm(work, { recursive: true, force: true });

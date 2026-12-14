@@ -5,7 +5,7 @@
 // - อ่านสินค้าจาก VITE_SHEET_CSV_URL (ตัวเดียวกับที่หน้าร้านใช้) หรือ --csv <ไฟล์.csv>
 // - ใช้กติกาเดียวกับหน้าร้าน (src/catalog.js): จัดกลุ่มแถว เรียงของใหม่ขึ้นก่อน ตัดของหมดออก แยกใบทริม
 // - วาดด้วย Chrome แบบ headless เพื่อให้สระและวรรณยุกต์ไทยไม่เพี้ยน (ตั้ง CHROME_PATH ได้ถ้า Chrome อยู่ที่อื่น)
-// - ไม่ใส่เบอร์โทร (เจ้าของให้ติดต่อผ่าน LINE กับอีเมลร้านเท่านั้น) และไม่ใส่ตัวเลขที่ชีตไม่มี
+// - ไม่ใส่เบอร์โทร และไม่พิมพ์ไอดี LINE: ท้ายรูปใช้ QR ของ LINE ร้าน (image/line-qr.png) · ไม่ใส่ตัวเลขที่ชีตไม่มี
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -22,7 +22,6 @@ const today = new Date();
 const stamp = today.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 const outDir = resolve(args[0] || resolve(root, '..', 'menu', stamp));
 
-const LINE_ID = '@165jrxwa';
 const SITE = 'blacknight69.com';
 const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const [yy, mm, dd] = stamp.split('-').map(Number);
@@ -137,7 +136,7 @@ function sectionHtml(sec) {
     return `<section style="${vars}">${head}${sec.items.map(p => rowHtml(p, sec)).join('')}</section>`;
 }
 
-function pageHtml(pg, index, total, logo) {
+function pageHtml(pg, index, total, logo, lineQr) {
     const count = pg.sections.reduce((n, s) => n + s.items.length, 0);
     return `<!doctype html><html lang="th"><head><meta charset="utf-8">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Playfair+Display:wght@600;700&family=Noto+Serif+Thai:wght@600;700&display=swap" rel="stylesheet">
@@ -170,9 +169,10 @@ section + section { margin-top: 30px; }
 .head { min-height: 0; padding: 16px 0 10px; border-bottom: 1px solid rgba(233, 201, 134, .38); }
 .head .name { font-size: 22px; font-weight: 600; letter-spacing: .08em; color: #e9c986; }
 .head .cell { font-size: 21px; letter-spacing: .08em; color: #e9c986; }
-footer { margin-top: 34px; padding-top: 26px; border-top: 1px solid rgba(233, 201, 134, .38); display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
-.order { font-size: 24px; line-height: 1.6; color: rgba(235, 247, 239, .78); }
-.order strong { color: #f6e3b4; font-weight: 700; font-size: 30px; }
+footer { margin-top: 34px; padding-top: 28px; border-top: 1px solid rgba(233, 201, 134, .38); display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.order { display: flex; align-items: center; gap: 22px; font-size: 23px; line-height: 1.5; color: rgba(235, 247, 239, .78); white-space: nowrap; }
+.order img { width: 196px; height: 196px; border-radius: 18px; background: #fff; padding: 6px; }
+.order strong { display: block; color: #f6e3b4; font-weight: 700; font-size: 29px; }
 .note { text-align: right; font-size: 19px; line-height: 1.6; color: rgba(235, 247, 239, .5); }
 </style></head><body>
 <header>
@@ -182,7 +182,7 @@ footer { margin-top: 34px; padding-top: 26px; border-top: 1px solid rgba(233, 20
 </header>
 <main>${pg.sections.map(sectionHtml).join('')}</main>
 <footer>
-    <div class="order">สั่งทาง LINE <strong>${LINE_ID}</strong><br>หรือ ${SITE}</div>
+    <div class="order"><img src="${lineQr}" alt=""><div><strong>สแกนสั่งทาง LINE</strong>หรือ ${SITE}</div></div>
     <div class="note">ส่งด่วนอ่อนนุช–สุขุมวิท ประมาณ 1 ชั่วโมง · จ่ายเงินตอนรับของ<br>เปิดทุกวัน 09:00–24:00 น. · จำหน่ายเฉพาะผู้มีอายุ 20 ปีขึ้นไป<br>ราคาและของในสต็อกอาจเปลี่ยน เช็กล่าสุดได้ที่หน้าเว็บ</div>
 </footer>
 <script>document.fonts.ready.then(() => { document.documentElement.dataset.height = Math.ceil(document.body.getBoundingClientRect().height); });</script>
@@ -220,11 +220,13 @@ await mkdir(outDir, { recursive: true });
 const work = resolve(outDir, '.work');
 await mkdir(work, { recursive: true });
 const logo = `data:image/png;base64,${(await readFile(resolve(root, 'image', 'brand-icon.png'))).toString('base64')}`;
+// QR ของ LINE ร้าน (เจ้าของให้ใช้ QR แทนการพิมพ์ไอดี LINE บนรูปเมนู)
+const lineQr = `data:image/png;base64,${(await readFile(resolve(root, 'image', 'line-qr.png'))).toString('base64')}`;
 const bin = findChrome();
 
 for (const [i, pg] of pages.entries()) {
     const htmlPath = resolve(work, `${pg.slug}.html`);
-    await writeFile(htmlPath, pageHtml(pg, i + 1, pages.length, logo));
+    await writeFile(htmlPath, pageHtml(pg, i + 1, pages.length, logo, lineQr));
     const url = pathToFileURL(htmlPath).href;
     // รอบแรกวัดความสูงจริงหลังฟอนต์โหลด รอบสองถ่ายรูปเต็มหน้าตามความสูงนั้น
     const dom = chrome(bin, resolve(work, 'profile'), ['--window-size=1080,2000', '--dump-dom'], url);

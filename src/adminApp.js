@@ -8,6 +8,7 @@ const withAdminKey = (payload) =>
     JSON.stringify({ ...payload, adminKey: sessionStorage.getItem('adminKey') || '' });
 import { getLanguage, initI18n, registerTranslations, t } from './i18n.js';
 import { INSIGHT_TEXT } from './insightText.js';
+import { parseChatOrder, looksLikeOrder, gramsOf, normalizePhone } from './orderParse.js';
 
 // ข้อความจากชีต/ลูกค้าต้องผ่าน esc() ก่อนใส่ลง innerHTML เสมอ
 // ออเดอร์มาจากหน้าร้านสาธารณะ ใครก็พิมพ์ HTML/สคริปต์มาในช่องชื่อหรือที่อยู่ได้ และหน้านี้ถือรหัสแอดมินอยู่
@@ -66,7 +67,7 @@ function customConfirm(title, message, icon = '') {
 }
 
 // --- VARIANT MANAGEMENT ---
-function addVariant(size="", price="", stock=0, sold=0) {
+function addVariant(size="", price="", stock=0, sold=0, cost="") {
     const row = document.createElement('div');
     row.className = 'variant-row flex items-center gap-2 animate-in fade-in slide-in-from-top-1 bg-slate-50 p-3 rounded-2xl border border-slate-100';
     row.innerHTML = `
@@ -80,6 +81,10 @@ function addVariant(size="", price="", stock=0, sold=0) {
             <label class="text-[10px] text-slate-400 font-bold uppercase">ราคา</label>
             <input type="number" placeholder="฿" value="${esc(price)}" class="v-price w-full border rounded-lg px-2 py-1.5 mt-1 text-xs focus:ring-1 focus:ring-indigo-500 outline-none">
         </div>
+        <div class="w-20">
+            <label class="text-[10px] text-slate-400 font-bold uppercase">ต้นทุน</label>
+            <input type="number" min="0" step="any" placeholder="฿" value="${esc(cost)}" ${extras ? '' : 'disabled title="ต้องอัปเดต Apps Script เป็น V35"'} class="v-cost w-full border rounded-lg px-2 py-1.5 mt-1 text-xs focus:ring-1 focus:ring-indigo-500 outline-none disabled:opacity-50">
+        </div>
         <div class="w-16">
             <label class="text-[10px] text-slate-400 font-bold uppercase">คลัง</label>
             <input type="number" placeholder="ชิ้น" value="${esc(stock)}" class="v-stock w-full border rounded-lg px-2 py-1.5 mt-1 text-xs focus:ring-1 focus:ring-indigo-500 outline-none">
@@ -90,7 +95,14 @@ function addVariant(size="", price="", stock=0, sold=0) {
         </div>
         <button type="button" onclick="removeVariant(this)" class="mt-4 p-1 text-red-300 hover:text-red-500">
             <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"></path></svg>
-        </button>`;
+        </button>
+        <p class="v-margin"></p>`;
+    const showMargin = () => {
+        const price = Number(row.querySelector('.v-price').value), c = Number(row.querySelector('.v-cost').value);
+        row.querySelector('.v-margin').textContent = price > 0 && c > 0 ? `กำไร ${(price - c).toLocaleString()} ฿ (${Math.round((price - c) / price * 100)}%)` : '';
+    };
+    row.addEventListener('input', showMargin);
+    showMargin();
     document.getElementById('variantContainer').appendChild(row);
 }
 function removeVariant(btn) {
@@ -130,6 +142,7 @@ function switchTab(tabId) {
 
     if (tabId === 'products') loadProducts();
     else if (tabId === 'insight') loadInsights();
+    else if (tabId === 'orders') { loadData(); loadLineInbox(); }
     else if (tabId === 'bulk') loadBulkEditor();
     else if (tabId === 'promptpay') loadPromptpayData();
     else loadData();
@@ -145,7 +158,7 @@ const bulkEsc = esc;
 
 async function loadBulkEditor() {
     const body = document.getElementById('bulkTableBody');
-    if (body) body.innerHTML = `<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400">${t('admin.dynamic.loading')}</td></tr>`;
+    if (body) body.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">${t('admin.dynamic.loading')}</td></tr>`;
     try {
         const res = await fetch(`${GAS_URL}?action=getProducts&t=${Date.now()}`);
         const data = await res.json();
@@ -160,6 +173,8 @@ async function loadBulkEditor() {
             price: parseFloat(r[2]) || 0,
             stock: parseInt(r[7]) || 0
         })).filter(x => x.name.trim()).map(x => ({ ...x, origPrice: x.price, origStock: x.stock }));
+        if (!extras) await loadExtras();
+        bulkRows.forEach(r => { r.cost = r.origCost = costOf(r.name, r.size) || 0; });
         renderBulkTable();
     } catch (e) {
         console.error("Bulk load error:", e);
@@ -171,7 +186,7 @@ function renderBulkTable() {
     const body = document.getElementById('bulkTableBody');
     if (!body) return;
     if (!bulkRows.length) {
-        body.innerHTML = `<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400">${t('admin.dynamic.noProducts')}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">${t('admin.dynamic.noProducts')}</td></tr>`;
         return;
     }
     body.innerHTML = bulkRows.map((r, i) => `
@@ -179,15 +194,54 @@ function renderBulkTable() {
             <td class="bulk-name px-4 py-2 font-bold text-slate-700">${bulkEsc(r.name)}</td>
             <td class="bulk-size px-4 py-2 text-slate-500 text-xs">${bulkEsc(r.size || 'Standard')}</td>
             <td class="bulk-field px-4 py-2" data-label="${esc(t('common.price'))} (฿)"><input type="number" step="any" min="0" data-i="${i}" class="bulk-price w-32 border rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-emerald-500 outline-none" value="${r.price}"></td>
+            <td class="bulk-field px-4 py-2" data-label="ต้นทุน (฿)"><input type="number" step="any" min="0" data-i="${i}" ${extras ? '' : 'disabled'} class="bulk-cost w-32 border rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-emerald-500 outline-none disabled:opacity-50" value="${r.cost || ''}" placeholder="–"></td>
             <td class="bulk-field px-4 py-2" data-label="${esc(t('common.stock'))}"><input type="number" min="0" data-i="${i}" class="bulk-stock w-32 border rounded-lg px-3 py-1.5 focus:ring-2 focus:ring-emerald-500 outline-none" value="${r.stock}"></td>
         </tr>`).join('');
+    fillSelect('bulkCat', [...new Set(bulkRows.map(r => r.category.toString().trim()))].sort());
+    filterBulk();
+}
+
+// ซ่อนแถวด้วย style ไม่ render ใหม่: ตัวเลขที่พิมพ์ค้างในแถวอื่นจึงไม่หาย
+function filterBulk() {
+    const words = searchWords('bulkSearch');
+    const cat = document.getElementById('bulkCat').value;
+    const missing = document.getElementById('bulkCostFilter').value === 'missing';
+    let shown = 0;
+    document.querySelectorAll('#bulkTableBody .bulk-price').forEach(inp => {
+        const r = bulkRows[+inp.dataset.i];
+        const hay = `${r.name} ${r.size} ${supplierOf(r.name)}`.toLowerCase();
+        const ok = words.every(w => hay.includes(w)) && (!cat || r.category.toString().trim() === cat) && (!missing || !r.origCost);
+        inp.closest('tr').style.display = ok ? '' : 'none';
+        if (ok) shown++;
+    });
+    document.getElementById('bulkCount').textContent = `แสดง ${shown.toLocaleString()} จาก ${bulkRows.length.toLocaleString()} แถว`;
+}
+const visibleBulk = (cls) => [...document.querySelectorAll('#bulkTableBody .' + cls)].filter(inp => inp.closest('tr').style.display !== 'none');
+
+function bulkApplyCost() {
+    if (!extras) return showToast("ต้องอัปเดต Apps Script เป็น V35 ก่อน", "error");
+    const mode = document.getElementById('bulkCostMode').value;
+    const v = parseFloat(document.getElementById('bulkCostVal').value);
+    if (!(v > 0)) return showToast("กรอกตัวเลขมากกว่า 0 ก่อน", "error");
+    const keep = document.getElementById('bulkCostKeep').checked;
+    let set = 0, noGram = 0;
+    visibleBulk('bulk-cost').forEach(inp => {
+        if (keep && Number(inp.value) > 0) return;
+        const grams = gramsOf(bulkRows[+inp.dataset.i].size);
+        if (mode === 'gram' && !grams) { noGram++; return; }
+        const price = parseFloat(inp.closest('tr').querySelector('.bulk-price').value) || 0;
+        const cost = mode === 'gram' ? v * grams : mode === 'pct' ? price * v / 100 : v;
+        inp.value = Math.round(cost * 100) / 100;
+        set++;
+    });
+    showToast(`ใส่ต้นทุนแล้ว ${set} แถว${noGram ? ` · ข้าม ${noGram} แถวที่ขนาดไม่ใช่กรัม` : ''} กด "บันทึกทั้งหมด" เพื่อยืนยัน`, "success");
 }
 
 function bulkApplyPrice() {
     const mode = document.getElementById('bulkPriceMode').value;
     const v = parseFloat(document.getElementById('bulkPriceVal').value);
     if (isNaN(v)) return alert("กรอกตัวเลขก่อน");
-    document.querySelectorAll('.bulk-price').forEach(inp => {
+    visibleBulk('bulk-price').forEach(inp => {
         const cur = parseFloat(inp.value) || 0;
         let nv = mode === 'pct' ? cur * (1 + v / 100) : (mode === 'add' ? cur + v : v);
         nv = Math.max(0, Math.round(nv));
@@ -200,7 +254,7 @@ function bulkApplyStock() {
     const mode = document.getElementById('bulkStockMode').value;
     const v = parseInt(document.getElementById('bulkStockVal').value);
     if (isNaN(v)) return alert("กรอกตัวเลขก่อน");
-    document.querySelectorAll('.bulk-stock').forEach(inp => {
+    visibleBulk('bulk-stock').forEach(inp => {
         const cur = parseInt(inp.value) || 0;
         let nv = mode === 'set' ? v : (mode === 'add' ? cur + v : cur - v);
         nv = Math.max(0, nv);
@@ -214,38 +268,53 @@ async function saveAllBulk() {
     document.querySelectorAll('.bulk-price').forEach(inp => { bulkRows[+inp.dataset.i].price = Math.max(0, parseFloat(inp.value) || 0); });
     document.querySelectorAll('.bulk-stock').forEach(inp => { bulkRows[+inp.dataset.i].stock = Math.max(0, parseInt(inp.value) || 0); });
 
+    document.querySelectorAll('.bulk-cost').forEach(inp => { bulkRows[+inp.dataset.i].cost = Math.max(0, parseFloat(inp.value) || 0); });
+    const costChanged = extras ? bulkRows.filter(r => r.cost !== r.origCost) : [];
+
     // ส่งเฉพาะแถวที่แก้จริง: เร็วขึ้น และไม่เขียนทับสิ่งที่คนอื่นเพิ่งแก้ในชีต
     const changed = bulkRows.filter(r => r.price !== r.origPrice || r.stock !== r.origStock);
-    if (!changed.length) return showToast("ยังไม่มีราคา/สต๊อกที่เปลี่ยน", "error");
+    if (!changed.length && !costChanged.length) return showToast("ยังไม่มีราคา/ต้นทุน/สต๊อกที่เปลี่ยน", "error");
     if (changed.some(r => !(r.price > 0))) return showToast("มีราคาเป็น 0 กรุณาตรวจสอบก่อนบันทึก", "error");
-    if (!(await customConfirm("บันทึกราคา/สต๊อก", `ยืนยันบันทึก ${changed.length} แถวที่แก้ไข?`, ""))) return;
+    if (!(await customConfirm("บันทึกทั้งหมด", `ยืนยันบันทึก ${new Set([...changed, ...costChanged]).size} แถวที่แก้ไข?`, ""))) return;
 
     const btn = document.getElementById('saveAllBtn');
     const status = document.getElementById('bulkStatus');
     btn.disabled = true;
     status.classList.remove('hidden');
-    status.textContent = `กำลังบันทึก ${changed.length} แถว...`;
+    status.textContent = "กำลังบันทึก...";
     let ok = 0, fail = 0;
-    try {
+    if (costChanged.length) {
+        const costOnly = costChanged.filter(r => !changed.includes(r)).length;
+        try {
+            await saveCosts(costChanged.map(r => ({ name: r.name, costs: { [r.size]: r.cost } })));
+            ok += costOnly;
+        } catch (e) {
+            console.error("save costs failed:", e);
+            fail += costChanged.length;
+            showToast("บันทึกต้นทุนไม่สำเร็จ: " + e.message, "error");
+        }
+    }
+    if (changed.length) try {
         // GAS V28+: แก้ราคา/สต๊อกในแถวเดิมทีเดียวจบ (ไม่ลบ-เขียนใหม่ ลำดับแถวไม่สลับ)
         const res = await fetch(GAS_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: withAdminKey({ action: "bulkUpdate", items: changed.map(r => ({ name: r.name, size: r.size, price: r.price, stock: r.stock })) })
+            body: withAdminKey({ action: "bulkUpdate", items: changed.map(r => ({ name: r.name, size: r.size, price: r.price, ...(extras && r.stock === r.origStock ? {} : { stock: r.stock }) })) })
         });
         const j = await res.json();
         if (j.result === "success") {
-            ok = j.updated || 0;
-            fail = (j.notFound || []).length;
-            if (fail) console.error("bulkUpdate not found:", j.notFound);
+            ok += j.updated || 0;
+            fail += (j.notFound || []).length;
+            if (j.notFound?.length) console.error("bulkUpdate not found:", j.notFound);
         } else if (/UNKNOWN_ACTION/.test(j.error || "")) {
-            ({ ok, fail } = await saveBulkLegacy(changed, status));
+            const legacy = await saveBulkLegacy(changed, status);
+            ok += legacy.ok; fail += legacy.fail;
         } else {
             throw new Error(j.error || "bulkUpdate failed");
         }
     } catch (e) {
         console.error("bulk save error:", e);
-        fail = changed.length;
+        fail += changed.length;
     }
     status.textContent = `บันทึกเสร็จ ✓ สำเร็จ ${ok}${fail ? ` · ล้มเหลว ${fail}` : ''}`;
     btn.disabled = false;
@@ -303,6 +372,8 @@ function showDashboard() {
     document.getElementById('loginOverlay').classList.add('hidden');
     document.getElementById('dashboard').classList.remove('hidden');
     switchTab('overview');
+    loadExtras().then(loadLineInbox);
+    startAutoRefresh();
 }
 function logout() { localStorage.removeItem('adminAuth'); sessionStorage.removeItem('adminKey'); location.reload(); }
 
@@ -325,7 +396,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // --- DASHBOARD DATA ---
-async function loadData() {
+async function loadData({ silent = false } = {}) {
     // ออเดอร์เป็นข้อมูลส่วนตัวของลูกค้า — ดึงผ่าน GAS ด้วย ADMIN_KEY เท่านั้น (เลิกอ่าน CSV สาธารณะ)
     if (!GAS_URL || !sessionStorage.getItem('adminKey')) return;
     try {
@@ -354,8 +425,9 @@ async function loadData() {
             .map((r) => { const o = {}; headers.forEach((k, i) => { o[k] = (r[i] ?? "").toString(); }); return o; });
         applyLocalOrderUpdates();
         processSales();
+        announceNewOrders(silent);
     } catch (err) { console.error("โหลดออเดอร์ไม่สำเร็จ:", err); }
-    loadSuppliers();
+    if (!silent) loadSuppliers();
 }
 
 // --- ผู้จำหน่าย (เห็นเฉพาะแอดมิน) ---
@@ -644,6 +716,39 @@ function fakeSum(fromDate, toDate, countMode) {
     return sum;
 }
 
+// วันที่ในชีต: "14/12/2026, 10:30:00" หรือ "14/12/2569 10:30" (พ.ศ.) หรือรูปแบบที่ Date อ่านได้
+function parseOrderDate(dateRaw) {
+    let orderDate = new Date();
+    if (dateRaw) {
+        const str = dateRaw.toString().trim();
+        const datePart = str.split(',')[0].trim();
+        if (datePart.includes('/')) {
+            const parts = datePart.split('/');
+            if (parts.length === 3) {
+                const day = parseInt(parts[0], 10);
+                const month = parseInt(parts[1], 10) - 1;
+                let year = parseInt(parts[2].split(' ')[0], 10);
+                if (year > 2500) year -= 543;
+                
+                let hours = 0, minutes = 0, seconds = 0;
+                const timePart = str.includes(',') ? str.split(',')[1].trim() : (str.split(' ')[1] || "");
+                if (timePart) {
+                    const tParts = timePart.split(':');
+                    hours = parseInt(tParts[0] || 0, 10);
+                    minutes = parseInt(tParts[1] || 0, 10);
+                    seconds = parseInt(tParts[2] || 0, 10);
+                }
+                orderDate = new Date(year, month, day, hours, minutes, seconds);
+            } else {
+                orderDate = new Date(dateRaw);
+            }
+        } else {
+            orderDate = new Date(dateRaw);
+        }
+    }
+    return orderDate;
+}
+
 function processSales() {
     const now = new Date();
     const oneWeekAgo = new Date(); oneWeekAgo.setDate(now.getDate() - 7);
@@ -681,34 +786,7 @@ function processSales() {
         const status = (getVal(["สถานะ", "status"]) || "").toString().trim();
         const total = parseFloat(getVal(["ยอดรวม", "total", "ราคา", "price"]) || 0);
         const dateRaw = getVal(["วันที่-เวลา", "วันที่", "Timestamp", "date"]);
-        let orderDate = new Date();
-        if (dateRaw) {
-            const str = dateRaw.toString().trim();
-            const datePart = str.split(',')[0].trim();
-            if (datePart.includes('/')) {
-                const parts = datePart.split('/');
-                if (parts.length === 3) {
-                    const day = parseInt(parts[0], 10);
-                    const month = parseInt(parts[1], 10) - 1;
-                    let year = parseInt(parts[2].split(' ')[0], 10);
-                    if (year > 2500) year -= 543;
-                    
-                    let hours = 0, minutes = 0, seconds = 0;
-                    const timePart = str.includes(',') ? str.split(',')[1].trim() : (str.split(' ')[1] || "");
-                    if (timePart) {
-                        const tParts = timePart.split(':');
-                        hours = parseInt(tParts[0] || 0, 10);
-                        minutes = parseInt(tParts[1] || 0, 10);
-                        seconds = parseInt(tParts[2] || 0, 10);
-                    }
-                    orderDate = new Date(year, month, day, hours, minutes, seconds);
-                } else {
-                    orderDate = new Date(dateRaw);
-                }
-            } else {
-                orderDate = new Date(dateRaw);
-            }
-        }
+        const orderDate = parseOrderDate(dateRaw);
         const items = getVal(["รายการสินค้า", "items", "รายการ"]);
 
         // นับสถิติ: ชำระเงินแล้ว หรือส่งเรียบร้อยแล้ว (เก็บเงินปลายทาง = ได้เงินตอนส่งถึง)
@@ -768,7 +846,7 @@ function processSales() {
     document.getElementById('avgOrder').textContent = (countMonth > 0 ? Math.round(totalMonth / countMonth) : 0).toLocaleString() + " ฿";
     document.getElementById('totalLifetime').textContent = t('admin.dynamic.lifetime', { total: totalLife.toLocaleString() });
 
-    renderChart(dailyStats); renderTop(productCounts); renderOrdersTable();
+    renderChart(dailyStats); renderTop(productCounts); renderOrdersTable(); renderOverviewExtras();
 }
 
 function renderChart(dataMap) {
@@ -1118,6 +1196,7 @@ function renderOrdersTable() {
         const note = orderNote(order);
         const proofs = orderProofList(order);
         const slipHref = safeHref(slip);
+        const eco = isCancelled ? null : orderEconomics(order);
 
         return `
             <tr class="hover:bg-slate-50/50 transition-colors border-b border-slate-50">
@@ -1155,6 +1234,7 @@ function renderOrdersTable() {
                 <td class="order-total px-6 py-4 w-[120px] font-bold text-slate-700 font-mono text-sm text-right" data-label="${esc(t('admin.orders.total'))}">
                     ${total.toLocaleString()} ฿
                     ${shippingFee && shippingFee !== "0" ? `<div class="text-[9px] text-slate-400 font-normal">${t('admin.orders.shipping')} ${esc(shippingFee)}</div>` : ''}
+                    ${eco && eco.profit !== null ? `<div class="text-[11px] font-medium ${eco.profit < 0 ? 'text-red-600' : 'text-emerald-700'} whitespace-nowrap">กำไร ${Math.round(eco.profit).toLocaleString()} ฿</div>` : ''}
                 </td>
                 <td class="order-status px-6 py-4 w-[120px] text-center">
                     <div class="flex flex-col items-center gap-1">
@@ -1256,7 +1336,9 @@ async function postOrderStatus(order, status, tracking) {
     });
     const j = await res.json();
     if (j.result !== "success") throw new Error(j.error || "update failed");
-    return { name, slip };
+    if (j.stock?.error) showToast("ตัดสต๊อกไม่สำเร็จ ตรวจสต๊อกในหน้าสินค้า", "error");
+    if (j.stock?.cut?.length || status === ORDER_CANCELLED) loadProducts();
+    return { name, slip, stock: j.stock };
 }
 
 async function changeOrderStatus(btn, vi, newStatus, confirmTitle, confirmMsg, tracking) {
@@ -1267,8 +1349,8 @@ async function changeOrderStatus(btn, vi, newStatus, confirmTitle, confirmMsg, t
     btn.disabled = true;
     btn.textContent = "กำลังอัปเดต...";
     try {
-        const { name, slip } = await postOrderStatus(order, newStatus, tracking);
-        showToast("อัปเดตสถานะเรียบร้อย", "success");
+        const { name, slip, stock } = await postOrderStatus(order, newStatus, tracking);
+        showToast("อัปเดตสถานะเรียบร้อย" + stockNote(stock), "success");
         updateLocalOrderStatus(name, slip, newStatus); // render ตารางใหม่ทันที
         setTimeout(loadData, 5000);
     } catch (e) {
@@ -1455,7 +1537,10 @@ async function loadProducts() {
                 };
             });
         }
+        buildCatalogIndex();
         renderProductsTable();
+        if (rawOrders.length) renderOrdersTable();
+        renderOverviewExtras();
     } catch (err) {
         console.error("Load Products Error:", err);
         showToast("โหลดข้อมูลสินค้าล้มเหลว", "error");
@@ -1465,24 +1550,101 @@ async function loadProducts() {
 // ชื่อสินค้าตามลำดับแถวในตาราง ปุ่มแก้ไข/ลบอ้างด้วย index (ชื่อที่มี ' หรือ " จะไม่ทำ onclick พัง)
 let productGroupNames = [];
 
-function renderProductsTable() {
-    const body = document.getElementById('productTableBody'); 
-    if(!body) return;
-    body.innerHTML = "";
-    const grouped = {};
+// รวมแถวในชีต (แถวละขนาด) เป็นสินค้า พร้อมสต๊อก/ต้นทุน/กำไร
+function groupProducts() {
+    const grouped = new Map();
     rawProducts.forEach(p => {
-        if(!p.name) return;
-        if(!grouped[p.name]) grouped[p.name] = { ...p, sizes: [], minPrice: Infinity, totalStock: 0, totalSold: 0 };
-        grouped[p.name].sizes.push(p.size);
-        grouped[p.name].minPrice = Math.min(grouped[p.name].minPrice, parseFloat(p.price) || 0);
-        grouped[p.name].totalStock += (parseInt(p.stock) || 0);
-        grouped[p.name].totalSold += (parseInt(p.sold_count) || 0);
+        if (!p.name) return;
+        if (!grouped.has(p.name)) grouped.set(p.name, { ...p, variants: [] });
+        grouped.get(p.name).variants.push({
+            size: p.size, price: parseFloat(p.price) || 0, cost: costOf(p.name, p.size),
+            stock: parseInt(p.stock) || 0, sold: parseInt(p.sold_count) || 0
+        });
     });
+    return [...grouped.values()].map(g => {
+        const costed = g.variants.filter(v => v.cost !== null && v.price > 0);
+        const margins = costed.map(v => (v.price - v.cost) / v.price * 100);
+        const totalStock = g.variants.reduce((n, v) => n + v.stock, 0);
+        return {
+            ...g,
+            category: (g.category || 'N/A').toString().trim(),
+            minPrice: Math.min(...g.variants.map(v => v.price)),
+            totalStock,
+            totalSold: g.variants.reduce((n, v) => n + v.sold, 0),
+            out: totalStock <= 0 || ['หมด', '0', 'sold out'].includes((g.status ?? '').toString().toLowerCase()),
+            low: g.variants.some(v => v.stock > 0 && v.stock < 5),
+            costs: costed.map(v => v.cost),
+            costMissing: g.variants.filter(v => v.cost === null).length,
+            profits: costed.map(v => v.price - v.cost),
+            minMargin: margins.length ? Math.min(...margins) : null,
+            maxMargin: margins.length ? Math.max(...margins) : null
+        };
+    });
+}
 
-    productGroupNames = Object.keys(grouped);
-    Object.values(grouped).forEach((p, gi) => {
-        const outOfStock = p.totalStock <= 0 || ['หมด','0','sold out'].includes(p.status?.toLowerCase());
-        body.innerHTML += `<tr>
+const searchWords = (id) => (document.getElementById(id)?.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+const rangeText = (list) => {
+    const fmt = (n) => Math.round(n).toLocaleString();
+    const lo = fmt(Math.min(...list)), hi = fmt(Math.max(...list));
+    return lo === hi ? lo : `${lo}–${hi}`;
+};
+
+// เติมตัวเลือกใน select จากข้อมูลจริง โดยคงตัวเลือกแรก ("ทุก...") และค่าที่เลือกอยู่
+function fillSelect(id, values) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const keep = el.value;
+    while (el.options.length > 1) el.remove(1);
+    values.filter(Boolean).forEach(v => el.add(new Option(v, v)));
+    el.value = keep;
+    if (el.selectedIndex === -1) el.value = '';
+}
+
+function filterProducts() { renderProductsTable(); }
+function resetProductFilters() {
+    ['prodSearch', 'prodCat', 'prodStock', 'prodSupplier', 'prodCostFilter', 'prodSort'].forEach(id => { document.getElementById(id).value = ''; });
+    renderProductsTable();
+}
+
+function renderProductsTable() {
+    const body = document.getElementById('productTableBody');
+    if (!body) return;
+    const all = groupProducts();
+    fillSelect('prodCat', [...new Set(all.map(p => p.category))].sort());
+    fillSelect('prodSupplier', [...new Set(all.map(p => supplierOf(p.name)))].sort());
+    const val = (id) => document.getElementById(id).value;
+    const words = searchWords('prodSearch'), cat = val('prodCat'), stock = val('prodStock'), sup = val('prodSupplier'), costF = val('prodCostFilter');
+
+    const list = all.filter(p => {
+        const hay = [p.name, p.category, p.tags, supplierOf(p.name), ...p.variants.map(v => v.size)].join(' ').toLowerCase();
+        return words.every(w => hay.includes(w))
+            && (!cat || p.category === cat)
+            && (!sup || supplierOf(p.name) === sup)
+            && (!stock || (stock === 'out' ? p.out : stock === 'low' ? p.low && !p.out : !p.out))
+            && (!costF || (costF === 'missing' ? p.costMissing > 0 : costF === 'done' ? p.costMissing === 0 : p.minMargin !== null && p.minMargin < 30));
+    });
+    const by = {
+        name: (a, b) => a.name.toString().localeCompare(b.name.toString(), 'th'),
+        priceAsc: (a, b) => a.minPrice - b.minPrice,
+        priceDesc: (a, b) => b.minPrice - a.minPrice,
+        stock: (a, b) => a.totalStock - b.totalStock,
+        sold: (a, b) => b.totalSold - a.totalSold,
+        margin: (a, b) => (a.minMargin ?? 1e9) - (b.minMargin ?? 1e9)
+    }[val('prodSort')];
+    if (by) list.sort(by);
+
+    document.getElementById('productCount').textContent = `แสดง ${list.length.toLocaleString()} จาก ${all.length.toLocaleString()} สินค้า`;
+    productGroupNames = list.map(p => p.name);
+    if (!list.length) {
+        body.innerHTML = `<tr><td colspan="12" class="px-6 py-10 text-center text-sm text-slate-500">${all.length ? 'ไม่พบสินค้าที่ตรงกับตัวกรอง' : t('admin.dynamic.noProducts')}</td></tr>`;
+        return;
+    }
+    const costCell = (p, gi) => {
+        if (!extras) return '—';
+        return `<button type="button" onclick="editCostAt(${gi})" title="แก้ต้นทุน" class="${p.costs.length ? 'font-semibold text-slate-700 hover:underline' : 'cost-missing'}">${p.costs.length ? `${rangeText(p.costs)} ฿` : 'ใส่ต้นทุน'}</button>
+                ${p.costs.length && p.costMissing ? `<div class="text-[11px] text-amber-700">ขาด ${p.costMissing} ขนาด</div>` : ''}`;
+    };
+    body.innerHTML = list.map((p, gi) => `<tr>
             <td class="prod-img px-6 py-3"><img src="${esc((p.image || '').toString().split(',')[0].trim())}" alt="" loading="lazy" class="w-10 h-10 object-cover rounded-lg bg-slate-100" onerror="this.style.visibility='hidden'"></td>
             <td class="prod-name px-6 py-3 font-bold">${esc(p.name)}</td>
             <td class="prod-supplier px-6 py-3">
@@ -1491,22 +1653,25 @@ function renderProductsTable() {
                     ${supplierOf(p.name) ? esc(supplierOf(p.name)) : (suppliers === null ? '—' : t('admin.supplier.add'))}
                 </button>
             </td>
-            <td class="prod-cat px-6 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">${esc(p.category || 'N/A')}</span></td>
-            <td class="prod-sizes px-6 py-3 text-slate-500 text-xs">${esc(p.sizes.join(', '))}</td>
-            <td class="prod-stat prod-price px-6 py-3 font-bold text-emerald-600" data-label="${esc(t('admin.products.startPrice'))}">${p.minPrice.toLocaleString()} ฿ +</td>
+            <td class="prod-cat px-6 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500">${esc(p.category)}</span></td>
+            <td class="prod-sizes px-6 py-3 text-slate-500 text-xs">${esc(p.variants.map(v => v.size).join(', '))}</td>
+            <td class="prod-stat prod-price px-6 py-3 font-bold text-emerald-600 whitespace-nowrap" data-label="${esc(t('admin.products.startPrice'))}">${p.minPrice.toLocaleString()} ฿ +</td>
+            <td class="prod-stat prod-cost px-6 py-3 whitespace-nowrap" data-label="ต้นทุน">${costCell(p, gi)}</td>
+            <td class="prod-stat prod-profit px-6 py-3 whitespace-nowrap" data-label="กำไร">
+                ${p.profits.length ? `<span class="font-semibold ${p.minMargin < 0 ? 'text-red-600' : 'text-slate-700'}">${rangeText(p.profits)} ฿</span><div class="text-[11px] ${p.minMargin < 30 ? 'text-amber-700' : 'text-slate-500'}">${rangeText([p.minMargin, p.maxMargin])}%</div>` : '—'}
+            </td>
             <td class="prod-stat prod-stock px-6 py-3 font-bold ${p.totalStock < 5 ? 'text-red-500' : 'text-slate-600'}" data-label="${esc(t('admin.products.totalStock'))}">${p.totalStock}</td>
             <td class="prod-stat prod-sold px-6 py-3 text-slate-400 font-bold" data-label="${esc(t('common.sold'))}">${p.totalSold}</td>
-            <td class="prod-status px-6 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${outOfStock ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}">${outOfStock ? t('admin.products.out') : t('admin.products.available')}</span></td>
-            <td class="prod-actions px-6 py-3 text-right">
-                <button onclick="editProductAt(${gi})" class="p-2 text-slate-400 hover:text-emerald-600 transition">
+            <td class="prod-status px-6 py-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${p.out ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}">${p.out ? t('admin.products.out') : t('admin.products.available')}</span></td>
+            <td class="prod-actions px-6 py-3 text-right whitespace-nowrap">
+                <button onclick="editProductAt(${gi})" aria-label="แก้ไขสินค้า" class="p-2 text-slate-400 hover:text-emerald-600 transition">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                 </button>
-                <button onclick="deleteProductAt(${gi})" class="p-2 text-slate-400 hover:text-red-500 transition">
+                <button onclick="deleteProductAt(${gi})" aria-label="ลบสินค้า" class="p-2 text-slate-400 hover:text-red-500 transition">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </td>
-        </tr>`;
-    });
+        </tr>`).join('');
 }
 
 function toggleProductModal(show, mode = 'add', type = 'herb') { 
@@ -1539,6 +1704,15 @@ function toggleProductModal(show, mode = 'add', type = 'herb') {
     modal.classList.remove('hidden'); 
 }
 
+// ค่าทุกช่องในฟอร์มยกเว้นต้นทุน: ใช้ดูว่าแก้แค่ต้นทุนหรือเปล่า (ต้นทุนไม่ได้อยู่ในชีต จึงไม่ต้องเขียนแถวสินค้าใหม่)
+let productFormSnapshot = '';
+function productFormState() {
+    return JSON.stringify([
+        ...['pName', 'pCategory', 'pNote', 'pTags', 'pImage'].map(id => document.getElementById(id).value),
+        ...[...document.querySelectorAll('#variantContainer input:not(.v-cost)')].map(i => i.value)
+    ]);
+}
+
 function editProduct(name) {
     const variants = rawProducts.filter(p => p.name === name);
     if(variants.length === 0) return;
@@ -1546,12 +1720,18 @@ function editProduct(name) {
     oldProductName = name;
     originalVariants = variants.map(v => ({ size: v.size, price: v.price }));
     document.getElementById('pName').value = base.name;
-    document.getElementById('pCategory').value = base.category || "Hybrid";
+    // หมวดในชีตที่ไม่มีในตัวเลือก (trim, flower ฯลฯ) ต้องเพิ่มเข้าไปก่อน ไม่งั้นช่องว่าง แล้วบันทึกกลายเป็น "อื่นๆ"
+    const catEl = document.getElementById('pCategory');
+    const baseCat = (base.category || "Hybrid").toString();
+    if (![...catEl.options].some(o => o.value === baseCat)) catEl.add(new Option(baseCat, baseCat));
+    catEl.value = baseCat;
     document.getElementById('pNote').value = base.note || "";
     document.getElementById('pTags').value = base.tags || "";
     document.getElementById('productForm').dataset.existingImage = base.image || "";
     const container = document.getElementById('variantContainer'); container.innerHTML = "";
-    variants.forEach(v => addVariant(v.size, v.price, v.stock, v.sold_count));
+    variants.forEach(v => addVariant(v.size, v.price, v.stock, v.sold_count, costOf(v.name, v.size) ?? ""));
+    document.getElementById('pImage').value = '';
+    productFormSnapshot = productFormState();
     toggleProductModal(true, 'edit');
 }
 
@@ -1614,6 +1794,20 @@ async function saveProduct() {
         stock: Math.max(0, parseInt(row.querySelector('.v-stock').value) || 0),
         sold: Math.max(0, parseInt(row.querySelector('.v-sold').value) || 0)
     }));
+    const costs = Object.fromEntries(Array.from(variantRows).map((row, i) => [variants[i].size, Number(row.querySelector('.v-cost').value) || 0]));
+
+    if (isEditMode && extras && productFormState() === productFormSnapshot) {
+        btn.disabled = true;
+        try {
+            await saveCosts([{ name: oldProductName, costs, replace: true }]);
+            showToast("บันทึกต้นทุนแล้ว", "success");
+            toggleProductModal(false);
+        } catch (e) {
+            showToast("บันทึกต้นทุนไม่สำเร็จ: " + e.message, "error");
+        }
+        btn.disabled = false;
+        return;
+    }
 
     if (!name || variants.length === 0) return showToast("กรุณากรอกชื่อสินค้าและตัวเลือกราคาอย่างน้อย 1 แบบ", "error");
     // ราคาว่าง/0 เคยถูกบันทึกเป็น 0 บาทเงียบๆ
@@ -1669,6 +1863,10 @@ async function saveProduct() {
 
         const result = await response.json();
         if (result.result === "success") {
+            if (extras) {
+                try { await saveCosts([{ name, costs, replace: true }]); }
+                catch (e) { showToast("บันทึกสินค้าแล้ว แต่ต้นทุนไม่สำเร็จ: " + e.message, "error"); }
+            }
             showToast(isEditMode ? "แก้ไขข้อมูลสำเร็จ!" : "เพิ่มสินค้าสำเร็จ!", "success");
             toggleProductModal(false); 
             setTimeout(loadProducts, 1500); 
@@ -2122,6 +2320,9 @@ function addOrderItemRow(item = {}) {
     priceEl.addEventListener('input', () => { priceEl.dataset.auto = ''; updateOrderItemLine(row); recalcOrderTotal(); });
     qtyEl.addEventListener('input', () => { updateOrderItemLine(row); recalcOrderTotal(); });
     row.querySelector('.mo-remove').addEventListener('click', () => { row.remove(); recalcOrderTotal(); });
+    // แถวว่างหรือแถวที่อ่านจากแชต ถูกแทนที่ได้เมื่อวางข้อความใหม่ · แอดมินแก้แถวไหนแล้ว แถวนั้นไม่ถูกทับ
+    row.dataset.auto = item.fromChat || !item.label ? '1' : '';
+    row.addEventListener('input', () => { row.dataset.auto = ''; });
     wrap.appendChild(row);
     updateOrderItemLine(row);
     if (!item.label) nameEl.focus();
@@ -2162,6 +2363,7 @@ function recalcOrderTotal(force = false) {
         if (force === true) totalEl.dataset.manual = '';
     }
     const diff = totalEl.value !== "" && Number(totalEl.value) !== calc;
+    renderOrderModalProfit(items, Number(totalEl.value) || 0, shipping);
     document.getElementById('moCalc').textContent = items.length
         ? `ค่าสินค้า ${subtotal.toLocaleString()} ฿ · คำนวณได้ ${calc.toLocaleString()} ฿${diff ? ' (ยอดรวมที่กรอกต่างจากนี้ กด "คำนวณ" เพื่อใช้ค่านี้)' : ''}`
         : '';
@@ -2186,6 +2388,24 @@ function removeOrderProof(i) {
     renderOrderProofs();
 }
 
+async function uploadProof(entry, file) {
+    try {
+        const optimized = await compressImage(file, 1600, 0.85);
+        const formData = new FormData();
+        formData.append('image', optimized);
+        const res = await fetch(getImgbbUploadUrl(), { method: 'POST', body: formData });
+        const j = await res.json();
+        if (!j.success || !j.data?.url) throw new Error("upload failed");
+        entry.url = j.data.url;
+        entry.state = 'done';
+    } catch (e) {
+        console.error("อัปโหลดหลักฐานไม่สำเร็จ:", e);
+        entry.state = 'error';
+        showToast("อัปโหลดรูปไม่สำเร็จ ลองแนบใหม่อีกครั้ง", "error");
+    }
+    renderOrderProofs();
+}
+
 async function addOrderProofFiles(fileList) {
     const files = [...(fileList || [])].filter(f => f.type.startsWith('image/'));
     if (!files.length) return;
@@ -2196,30 +2416,21 @@ async function addOrderProofFiles(fileList) {
         const entry = { url: "", preview: URL.createObjectURL(file), state: 'uploading' };
         orderProofs.push(entry);
         renderOrderProofs();
-        try {
-            const optimized = await compressImage(file, 1600, 0.85);
-            const formData = new FormData();
-            formData.append('image', optimized);
-            const res = await fetch(getImgbbUploadUrl(), { method: 'POST', body: formData });
-            const j = await res.json();
-            if (!j.success || !j.data?.url) throw new Error("upload failed");
-            entry.url = j.data.url;
-            entry.state = 'done';
-        } catch (e) {
-            console.error("อัปโหลดหลักฐานไม่สำเร็จ:", e);
-            entry.state = 'error';
-            showToast("อัปโหลดรูปไม่สำเร็จ ลองแนบใหม่อีกครั้ง", "error");
-        }
-        renderOrderProofs();
+        await uploadProof(entry, file);
     }));
 }
 
 // วางรูปจากคลิปบอร์ด (ก็อปรูปจาก LINE บนคอม แล้ว Ctrl+V) ขณะหน้าต่างออเดอร์เปิดอยู่
 document.addEventListener('paste', (e) => {
     const modal = document.getElementById('orderModal');
-    if (!modal || modal.classList.contains('hidden')) return;
     const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
-    if (!files.length) return;
+    if (!modal || !files.length) return;
+    if (modal.classList.contains('hidden')) {
+        // V35: อยู่แท็บออเดอร์แล้วกด Ctrl+V รูปสลิป = เปิดหน้าบันทึกออเดอร์พร้อมแนบรูปให้เลย
+        const onOrders = !document.getElementById('dashboard').classList.contains('hidden') && !document.getElementById('view-orders').classList.contains('hidden');
+        if (!onOrders || document.querySelector('[id$="Modal"]:not(.hidden)') || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) return;
+        openOrderModal();
+    }
     e.preventDefault();
     addOrderProofFiles(files);
 });
@@ -2229,11 +2440,18 @@ const toLocalInput = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2
 
 async function openOrderModal(order = null) {
     orderModalMode = order ? 'edit' : 'add';
+    currentLineChat = null;
+    buildCustomerList();
+    document.getElementById('moPaste').value = '';
+    document.getElementById('moPasteWrap').classList.toggle('hidden', !!order);
+    document.getElementById('moPasteResult').classList.add('hidden');
+    document.getElementById('moMatch').classList.add('hidden');
+    ['moName', 'moPhone', 'moAddress', 'moMap'].forEach(id => { document.getElementById(id).dataset.auto = ''; });
     orderEditKey = order ? (({ name, slip, date }) => ({ name, slipUrl: slip, date }))(orderKeyFields(order)) : null;
     buildOrderProductList();
 
     const $ = (id) => document.getElementById(id);
-    $('orderModalTitle').textContent = order ? 'แก้ไขออเดอร์' : 'บันทึกออเดอร์เอง';
+    $('orderModalTitle').textContent = order ? 'แก้ไขออเดอร์' : 'บันทึกออเดอร์';
     $('orderModalSub').textContent = order
         ? `ออเดอร์วันที่ ${orderKeyFields(order).date || '-'} · วันที่ขายแก้ไม่ได้`
         : 'ออเดอร์ที่ปิดการขายใน LINE / โทร / หน้าร้าน';
@@ -2296,7 +2514,7 @@ async function openOrderModal(order = null) {
     $('orderGasNotice').classList.add('hidden');
     $('orderModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
-    if (!order) $('moName').focus();
+    if (!order) $('moPaste').focus();
 
     // Apps Script รุ่นก่อน V33 ยังไม่มี addOrder / updateOrder → แจ้งและปิดปุ่มบันทึก
     const v = await getGasVersionNum();
@@ -2371,8 +2589,11 @@ async function saveOrderModal() {
             if (err === "UNAUTHORIZED") throw new Error("รหัสแอดมินหมดอายุ ออกจากระบบแล้วเข้าใหม่");
             throw new Error(err || "บันทึกไม่สำเร็จ");
         }
-        showToast(orderModalMode === 'edit' ? "แก้ไขออเดอร์เรียบร้อย" : "บันทึกออเดอร์เรียบร้อย", "success");
+        showToast((orderModalMode === 'edit' ? "แก้ไขออเดอร์เรียบร้อย" : "บันทึกออเดอร์เรียบร้อย") + stockNote(j.stock), "success");
+        if (j.stock?.error) showToast("ตัดสต๊อกไม่สำเร็จ ตรวจสต๊อกในหน้าสินค้า", "error");
+        if (currentLineChat) clearLineChat(currentLineChat);
         closeOrderModal();
+        loadProducts();
         loadData();
     } catch (e) {
         console.error("save order failed:", e);
@@ -2412,3 +2633,415 @@ window.recalcOrderTotal = recalcOrderTotal;
 window.addOrderProofFiles = addOrderProofFiles;
 window.removeOrderProof = removeOrderProof;
 window.filterOrders = filterOrders;
+
+// ============================================================
+// V35: ต้นทุน · กำไร · ตัดสต๊อกอัตโนมัติ · กล่องแชต LINE · อัปเดตเอง
+// ต้นทุนอยู่ใน Script Properties (คำสั่ง getAdminExtras ต้องมี ADMIN_KEY) ห้ามย้ายไปชีต Products เพราะชีตเปิดสาธารณะ
+// ============================================================
+let extras = null;                 // { costs, autoStock, line } · null = Apps Script ยังไม่ใช่ V35 หรือยังโหลดไม่เสร็จ
+let catalogIndex = new Map();      // catalogKey → แถวสินค้าในชีต
+let currentLineChat = null;        // { userId, upTo } แชตที่กำลังแปลงเป็นออเดอร์
+let lineChats = [];
+let lineReady = false;
+const lineThumbs = new Map();      // messageId → data URL | 'error'
+let knownOrderKeys = null;
+let refreshTimer = null;
+const REFRESH_MS = 90 * 1000;
+
+async function gasPost(payload) {
+    const res = await fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: withAdminKey(payload) });
+    const j = await res.json();
+    if (j.result !== "success") throw new Error(j.error || "failed");
+    return j;
+}
+
+const sizeKey = (size) => (size ?? "").toString().trim().toUpperCase() || "STANDARD";
+function costOf(name, size) {
+    const v = extras?.costs?.[supplierKey(name)]?.[sizeKey(size)];
+    return v > 0 ? v : null;
+}
+
+async function loadExtras() {
+    if (!GAS_URL || !sessionStorage.getItem('adminKey')) return;
+    try { extras = await gasPost({ action: "getAdminExtras" }); }
+    catch (e) { extras = null; if (!/UNKNOWN_ACTION/.test(e.message)) console.error("โหลดต้นทุนไม่สำเร็จ:", e); }
+    document.getElementById('costNotice').classList.toggle('hidden', extras !== null);
+    const toggle = document.getElementById('autoStockToggle');
+    toggle.disabled = !extras;
+    toggle.checked = !!extras?.autoStock;
+    renderProductsTable();
+    renderOrdersTable();
+    renderOverviewExtras();
+}
+
+async function saveCosts(items) {
+    await gasPost({ action: "setCosts", items });
+    items.forEach(it => {
+        const k = supplierKey(it.name);
+        const map = it.replace ? {} : { ...(extras.costs[k] || {}) };
+        Object.entries(it.costs).forEach(([size, v]) => { if (v > 0) map[sizeKey(size)] = v; else delete map[sizeKey(size)]; });
+        extras.costs[k] = map;
+    });
+    renderProductsTable();
+    renderOrdersTable();
+    renderOverviewExtras();
+}
+
+async function setAutoStock(on) {
+    const toggle = document.getElementById('autoStockToggle');
+    toggle.disabled = true;
+    try {
+        await gasPost({ action: "setAutoStock", on });
+        extras.autoStock = on;
+        showToast(on ? "เปิดตัดสต๊อกอัตโนมัติแล้ว" : "ปิดตัดสต๊อกอัตโนมัติแล้ว", "success");
+    } catch (e) {
+        toggle.checked = !on;
+        showToast("บันทึกไม่สำเร็จ: " + e.message, "error");
+    }
+    toggle.disabled = false;
+}
+
+function stockNote(stock) {
+    const cut = (stock?.cut || []).filter(c => c.left !== null);
+    const parts = cut.slice(0, 2).map(c => `${c.name} ${c.size} เหลือ ${c.left}`);
+    if (cut.length > 2) parts.push(`และอีก ${cut.length - 2} รายการ`);
+    if (stock?.missing?.length) parts.push(`ไม่ได้ตัดสต๊อก ${stock.missing.length} รายการที่ไม่ตรงกับสินค้าในร้าน`);
+    return parts.length ? ' · ' + parts.join(', ') : '';
+}
+
+// --- กำไรต่อออเดอร์ ---
+// ชื่อในออเดอร์ที่แอดมินบันทึกถูกตัด , [ ] ออก จึงเทียบด้วยกติกาเดียวกับ key() ใน syncOrderStock_ ของ Apps Script
+const catalogKey = (name, size) => (name ?? "").toString().replace(/[,\[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase() + "|" + sizeKey(size);
+function buildCatalogIndex() {
+    catalogIndex = new Map();
+    rawProducts.forEach(p => { const k = catalogKey(p.name, p.size); if (p.name && !catalogIndex.has(k)) catalogIndex.set(k, p); });
+}
+const itemCost = (it) => { const p = catalogIndex.get(catalogKey(it.name, it.size)); return p ? costOf(p.name, p.size) : null; };
+
+// กำไร = ยอดรวม − ค่าส่ง − ต้นทุนปัจจุบัน · สินค้าตัวใดไม่มีต้นทุน = ไม่คำนวณ (null) ดีกว่าโชว์กำไรเกินจริง
+function orderEconomics(order) {
+    const items = parseOrderItems(orderField(order, ["รายการ", "items"], 5)).filter(it => it.qty);
+    const total = parseFloat(orderField(order, ["ยอดรวม", "total"], 6).replace(/,/g, '')) || 0;
+    const costs = items.map(itemCost);
+    if (!items.length || costs.includes(null)) return { total, profit: null };
+    let shipping = orderField(order, ["ค่าส่ง"]).trim();
+    if (shipping === '') {
+        // ออเดอร์จากหน้าเว็บไม่มีช่องค่าส่ง: ส่วนต่างจากราคาสินค้าที่ไม่เกิน 100 บาท (เพดานค่าส่งของร้าน) คือค่าส่ง
+        const diff = total - items.reduce((n, it) => n + it.qty * (Number(catalogIndex.get(catalogKey(it.name, it.size)).price) || 0), 0);
+        shipping = diff > 0 && diff <= 100 ? diff : 0;
+    }
+    return { total, profit: total - (Number(shipping) || 0) - items.reduce((n, it, i) => n + it.qty * costs[i], 0) };
+}
+
+function renderOrderModalProfit(items, total, shipping) {
+    const el = document.getElementById('moProfit');
+    if (!extras || !items.length) { el.textContent = ''; return; }
+    const lacking = items.filter(it => itemCost(it) === null);
+    if (lacking.length) { el.textContent = `ยังคำนวณกำไรไม่ได้ ไม่มีต้นทุนของ ${lacking.map(it => `${it.name} ${it.size}`.trim()).join(', ')}`; return; }
+    const cost = items.reduce((n, it) => n + it.qty * itemCost(it), 0);
+    el.textContent = `ต้นทุน ${cost.toLocaleString()} ฿ · กำไร ${(total - shipping - cost).toLocaleString()} ฿`;
+}
+
+// --- ภาพรวม: งานที่ต้องทำ + กำไร 30 วัน ---
+function renderOverviewExtras() {
+    const grid = document.getElementById('todoGrid');
+    if (!grid) return;
+    const status = (s) => rawOrders.filter(o => orderStatusOf(o) === s).length;
+    const products = groupProducts();
+    const pending = status('รอดำเนินการ');
+    const cards = [
+        ['ออเดอร์รอยืนยัน', pending, "goOrders('รอดำเนินการ')", true],
+        ['จ่ายแล้ว ยังไม่ปิดงาน', status('ชำระเงินแล้ว'), "goOrders('ชำระเงินแล้ว')", false],
+        ...(lineReady ? [['แชต LINE รอบันทึก', lineChats.length, "goOrders('')", true]] : []),
+        ['สินค้าใกล้หมด', products.filter(p => p.low && !p.out).length, "goProducts('prodStock','low')", true],
+        ['สินค้าหมด', products.filter(p => p.out).length, "goProducts('prodStock','out')", false],
+        ...(extras ? [['ยังใส่ต้นทุนไม่ครบ', products.filter(p => p.costMissing).length, "goProducts('prodCostFilter','missing')", false]] : [])
+    ];
+    grid.innerHTML = cards.map(([label, n, go, hot]) => `<button type="button" class="todo-card ${hot && n ? 'is-hot' : ''}" onclick="${go}"><span>${label}</span><b>${n.toLocaleString()}</b></button>`).join('');
+
+    const badge = document.getElementById('ordersBadge');
+    const waiting = pending + lineChats.length;
+    badge.textContent = waiting > 99 ? '99+' : waiting;
+    badge.classList.toggle('hidden', !waiting);
+
+    const value = document.getElementById('profitValue'), detail = document.getElementById('profitDetail');
+    const since = Date.now() - 30 * 86400000;
+    const soldOrders = rawOrders.filter(o => ["ชำระเงินแล้ว", ORDER_DONE].includes(orderStatusOf(o)) && parseOrderDate(orderKeyFields(o).date).getTime() >= since);
+    const known = extras ? soldOrders.map(orderEconomics).filter(e => e.profit !== null) : [];
+    if (!known.length) {
+        value.textContent = '–';
+        detail.textContent = !extras ? 'ใช้ได้หลังอัปเดต Apps Script เป็น V35'
+            : soldOrders.length ? `มีออเดอร์ที่ขายแล้ว ${soldOrders.length} รายการ แต่สินค้ายังไม่มีต้นทุน ใส่ต้นทุนในแท็บ ราคา / สต๊อก` : 'ยังไม่มีออเดอร์ที่ขายแล้วใน 30 วันนี้';
+        return;
+    }
+    const profit = known.reduce((n, e) => n + e.profit, 0);
+    value.textContent = Math.round(profit).toLocaleString() + ' ฿';
+    detail.textContent = `คิดจากออเดอร์จริง ${known.length} จาก ${soldOrders.length} รายการ${known.length < soldOrders.length ? ' (ที่เหลือสินค้ายังไม่มีต้นทุน)' : ''} · ยอดรวม − ค่าส่ง − ต้นทุนปัจจุบัน`;
+}
+
+window.goOrders = (status) => {
+    document.getElementById('orderStatusFilter').value = status;
+    document.getElementById('orderSearch').value = '';
+    currentPage = 1;
+    switchTab('orders');
+    renderOrdersTable();
+    scrollTo(0, 0);
+};
+window.goProducts = (id, value) => {
+    resetProductFilters();
+    document.getElementById(id).value = value;
+    switchTab('products');
+    renderProductsTable();
+    scrollTo(0, 0);
+};
+window.editCostAt = (i) => {
+    if (productGroupNames[i] === undefined) return;
+    editProduct(productGroupNames[i]);
+    document.querySelector('#variantContainer .v-cost')?.focus();
+};
+
+// --- ดึงออเดอร์และแชตใหม่เองทุก 90 วินาที (เฉพาะตอนเปิดหน้านี้อยู่) ---
+function startAutoRefresh() {
+    if (refreshTimer) return;
+    const tick = () => {
+        if (document.hidden) return;
+        // มีปุ่มกำลังทำงานค้างในตาราง: รอรอบหน้า ไม่งั้นตารางใหม่จะทำให้กดซ้ำได้
+        if (document.querySelector('#orderTableBody button:disabled')) return;
+        loadData({ silent: true });
+        if (lineReady) loadLineInbox();
+    };
+    refreshTimer = setInterval(tick, REFRESH_MS);
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) hiddenAt = Date.now();
+        else if (Date.now() - hiddenAt > REFRESH_MS) tick();
+    });
+}
+
+function announceNewOrders(silent) {
+    const keys = new Set(rawOrders.map(o => { const f = orderKeyFields(o); return f.date + '|' + f.name; }));
+    if (silent && knownOrderKeys) {
+        const fresh = [...keys].filter(k => !knownOrderKeys.has(k)).length;
+        if (fresh) showToast(`มีออเดอร์ใหม่ ${fresh} รายการ`, "success");
+    }
+    knownOrderKeys = keys;
+    const at = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('ordersSynced').innerHTML = `<span></span> อัปเดตล่าสุด ${at} · ดึงใหม่เองทุก 90 วินาที`;
+}
+
+// --- วางข้อความจาก LINE → กรอกฟอร์ม ---
+let pasteTimer = null;
+function applyPastedChat(now = false) {
+    clearTimeout(pasteTimer);
+    if (now !== true) { pasteTimer = setTimeout(() => applyPastedChat(true), 250); return; }
+    const $ = (id) => document.getElementById(id);
+    const box = $('moPasteResult');
+    const text = $('moPaste').value.trim();
+    if (!text) { box.classList.add('hidden'); return; }
+    const r = parseChatOrder(text, rawProducts);
+
+    // ทับเฉพาะช่องที่ว่างหรือที่ระบบกรอกไว้เอง ช่องที่แอดมินพิมพ์เองไม่ถูกแตะ
+    [['moName', r.name], ['moPhone', r.phone], ['moAddress', r.address], ['moMap', r.mapUrl]].forEach(([id, v]) => autoFill($(id), v));
+    const rows = [...document.querySelectorAll('#moItems .mo-item')];
+    if (r.items.length && rows.every(x => x.dataset.auto === '1')) {
+        $('moItems').innerHTML = '';
+        r.items.forEach(it => addOrderItemRow({ label: it.size ? `${it.name} [${it.size}]` : it.name, qty: it.qty, price: it.price ?? '', autoPrice: true, fromChat: true }));
+    }
+    if (r.shipping !== null && $('moShipping').value === '') $('moShipping').value = r.shipping;
+    if (r.payment === 'เก็บเงินปลายทาง' && !orderProofs.length) { $('moPayment').value = r.payment; $('moStatus').value = 'รอดำเนินการ'; }
+    recalcOrderTotal();
+    fillKnownCustomer();
+
+    const got = [r.name && 'ชื่อ', r.phone && 'เบอร์', r.address && 'ที่อยู่', r.mapUrl && 'แผนที่', r.items.length && `สินค้า ${r.items.length} รายการ`].filter(Boolean);
+    const notes = [...r.warnings];
+    if (!r.items.length) notes.push('ไม่พบชื่อสินค้าที่ตรงกับในร้าน เลือกสินค้าเองด้านล่าง');
+    const total = Number($('moTotal').value);
+    if (r.total && r.items.length && r.total !== total) notes.push(`ในแชตบอกยอด ${r.total.toLocaleString()} ฿ แต่คำนวณได้ ${total.toLocaleString()} ฿`);
+    box.textContent = [got.length ? `กรอกให้แล้ว: ${got.join(', ')}` : 'อ่านข้อมูลจากข้อความนี้ไม่ได้', ...notes.map(n => '⚠ ' + n)].join('\n');
+    box.classList.remove('hidden');
+}
+
+function autoFill(el, value) {
+    if (!value || (el.value && el.dataset.auto !== el.value)) return;
+    el.value = value;
+    el.dataset.auto = el.value; // แอดมินแก้เมื่อไหร่ ค่าจะไม่ตรงกับ auto = ถือว่าพิมพ์เอง
+}
+
+// --- ลูกค้าเก่า: เลือกชื่อแล้วเติมเบอร์/ที่อยู่จากออเดอร์ล่าสุด ---
+let customers = new Map();
+function buildCustomerList() {
+    customers = new Map();
+    rawOrders.forEach(o => {
+        const name = orderKeyFields(o).name;
+        if (!name || name === 'N/A') return;
+        const prev = customers.get(name.toLowerCase()) || {};
+        const map = orderField(o, ["mapUrl", "แผนที่"], 4).trim();
+        customers.set(name.toLowerCase(), {
+            name,
+            phone: orderPhoneOf(o) || prev.phone || '',
+            address: orderField(o, ["ที่อยู่", "address"], 3).trim() || prev.address || '',
+            map: /^https?:/i.test(map) ? map : prev.map || ''
+        });
+    });
+    document.getElementById('moCustomerList').innerHTML = [...customers.values()].reverse().slice(0, 500)
+        .map(c => `<option value="${esc(c.name)}">${esc(c.phone)}</option>`).join('');
+}
+function fillKnownCustomer() {
+    if (orderModalMode !== 'add') return;
+    const $ = (id) => document.getElementById(id);
+    const c = customers.get($('moName').value.trim().toLowerCase());
+    // เติมเฉพาะช่องว่าง: ข้อมูลที่อ่านได้จากแชตล่าสุดใหม่กว่าออเดอร์เก่าเสมอ
+    if (c) [['moPhone', c.phone], ['moAddress', c.address], ['moMap', c.map]].forEach(([id, v]) => { if (!$(id).value) autoFill($(id), v); });
+    findPendingMatch();
+}
+
+// ลูกค้าที่กดสั่งในเว็บแล้วมาจบใน LINE มีออเดอร์รออยู่ในชีตแล้ว → ชวนให้ใช้ออเดอร์เดิม จะได้ไม่ซ้ำ
+let pendingMatch = null;
+function findPendingMatch() {
+    const box = document.getElementById('moMatch');
+    pendingMatch = null;
+    if (orderModalMode === 'add') {
+        const phone = normalizePhone(document.getElementById('moPhone').value);
+        const name = document.getElementById('moName').value.trim().toLowerCase();
+        const since = Date.now() - 7 * 86400000;
+        pendingMatch = [...rawOrders].reverse().find(o => orderStatusOf(o) === 'รอดำเนินการ'
+            && parseOrderDate(orderKeyFields(o).date).getTime() >= since
+            && ((phone.length >= 9 && normalizePhone(orderPhoneOf(o)) === phone) || (name.length > 2 && orderKeyFields(o).name.toLowerCase() === name))) || null;
+    }
+    box.classList.toggle('hidden', !pendingMatch);
+    if (!pendingMatch) return;
+    const f = orderKeyFields(pendingMatch);
+    box.innerHTML = `ลูกค้าคนนี้มีออเดอร์รอยืนยันอยู่แล้ว: <b>${esc(f.name)}</b> ${esc(f.date)}<br>${esc(orderField(pendingMatch, ["รายการ", "items"], 5))} · ${esc(orderField(pendingMatch, ["ยอดรวม", "total"], 6))} ฿<br>
+        <button type="button" onclick="useMatchedOrder()" class="mt-2 px-3 py-2 rounded-lg bg-sky-700 text-white text-xs font-bold">ใช้ออเดอร์เดิม ไม่สร้างซ้ำ</button>`;
+}
+function useMatchedOrder() {
+    if (!pendingMatch) return;
+    const proofs = orderProofs, chat = currentLineChat;
+    openOrderModal(pendingMatch);
+    orderProofs = [...orderProofs, ...proofs].slice(0, ORDER_MAX_PROOFS);
+    currentLineChat = chat;
+    if (proofs.length) {
+        document.getElementById('moPayment').value = 'โอนเงิน';
+        document.getElementById('moStatus').value = 'ชำระเงินแล้ว';
+    }
+    renderOrderProofs();
+}
+
+// ลากไฟล์รูปมาวางในหน้าต่างออเดอร์
+{
+    const modal = document.getElementById('orderModal');
+    modal.addEventListener('dragover', (e) => { e.preventDefault(); modal.classList.add('is-dropping'); });
+    modal.addEventListener('dragleave', (e) => { if (!modal.contains(e.relatedTarget)) modal.classList.remove('is-dropping'); });
+    modal.addEventListener('drop', (e) => { e.preventDefault(); modal.classList.remove('is-dropping'); addOrderProofFiles(e.dataTransfer?.files); });
+}
+
+// --- กล่องแชต LINE ---
+async function loadLineInbox() {
+    if (!extras) return;
+    try {
+        const j = extras.line ? await gasPost({ action: "getLineInbox" }) : { ready: false, chats: [] };
+        lineReady = !!j.ready;
+        const before = new Map(lineChats.map(c => [c.userId, c]));
+        lineChats = (j.chats || []).map(c => {
+            const text = c.messages.filter(m => m.text).map(m => m.text).join('\n');
+            const images = c.messages.filter(m => m.type === 'image').map(m => m.id);
+            const old = before.get(c.userId);
+            // รูปล่าสุดมักเป็นสลิป จึงเลือกไว้ให้ · แอดมินแตะรูปอื่นเพื่อเลือกเพิ่มได้
+            const selected = old && old.images.join() === images.join() ? old.selected : new Set(images.slice(-1));
+            return { ...c, text, images, selected, isOrder: looksLikeOrder(parseChatOrder(text, rawProducts)) };
+        }).sort((a, b) => (b.isOrder - a.isOrder) || (b.last - a.last));
+    } catch (e) { console.error("โหลดกล่อง LINE ไม่สำเร็จ:", e); }
+    renderLineInbox();
+    renderOverviewExtras();
+    loadLineThumbs();
+}
+
+const LINE_THUMBS_PER_CHAT = 4;
+function renderLineInbox() {
+    document.getElementById('lineInbox').classList.toggle('hidden', !lineReady);
+    document.getElementById('lineSetupHint').classList.toggle('hidden', !extras || lineReady);
+    document.getElementById('lineInboxCount').textContent = lineChats.length ? `(${lineChats.length})` : '';
+    document.getElementById('lineChats').innerHTML = lineChats.map((c, i) => `
+        <div class="line-chat ${c.isOrder ? 'is-order' : ''}">
+            <div class="flex justify-between gap-2 text-sm"><b class="truncate text-slate-800">${esc(c.name || 'ลูกค้า LINE')}</b><span class="shrink-0 text-xs text-slate-500">${esc(new Date(c.last).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div>
+            <div class="line-chat-text">${esc(c.text) || 'ส่งรูปอย่างเดียว'}</div>
+            ${c.images.length ? `<div class="line-chat-imgs">${c.images.map((id, k) => {
+                if (k < c.images.length - LINE_THUMBS_PER_CHAT) return '';
+                const src = lineThumbs.get(id), on = c.selected.has(id);
+                return `<button type="button" onclick="toggleLineImage(${i}, ${k})" aria-pressed="${on}" aria-label="เลือกรูปนี้แนบออเดอร์" class="rounded-xl border-2 ${on ? 'border-emerald-500' : 'border-transparent opacity-60'}"><span>${src && src !== 'error' ? `<img src="${esc(src)}" alt="">` : src === 'error' ? 'เปิดไม่ได้' : '…'}</span></button>`;
+            }).join('')}</div>` : ''}
+            <div class="flex gap-2 mt-auto">
+                <button type="button" onclick="orderFromChat(${i})" class="flex-1 px-3 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700">สร้างออเดอร์${c.selected.size ? ` + แนบ ${c.selected.size} รูป` : ''}</button>
+                <button type="button" onclick="dismissChat(${i})" class="px-3 py-2 text-slate-600 text-xs font-bold rounded-xl border border-slate-200 hover:bg-slate-50">ไม่ใช่ออเดอร์</button>
+            </div>
+        </div>`).join('') || '<p class="text-sm text-slate-500 p-2">ไม่มีแชตที่รอบันทึก</p>';
+}
+
+async function fetchLineImage(id, preview) {
+    const j = await gasPost({ action: "getLineImage", messageId: id, preview });
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(j.mime)) throw new Error("NOT_IMAGE");
+    return `data:${j.mime};base64,${j.data}`;
+}
+let thumbsBusy = false;
+async function loadLineThumbs() {
+    if (thumbsBusy) return;
+    thumbsBusy = true;
+    for (const id of lineChats.slice(0, 12).flatMap(c => c.images.slice(-LINE_THUMBS_PER_CHAT))) {
+        if (lineThumbs.has(id)) continue;
+        try { lineThumbs.set(id, await fetchLineImage(id, true)); }
+        catch (e) { lineThumbs.set(id, 'error'); }
+        renderLineInbox();
+    }
+    thumbsBusy = false;
+}
+function toggleLineImage(i, k) {
+    const c = lineChats[i];
+    if (!c) return;
+    if (!c.selected.delete(c.images[k])) c.selected.add(c.images[k]);
+    renderLineInbox();
+}
+
+function orderFromChat(i) {
+    const c = lineChats[i];
+    if (!c) return;
+    openOrderModal();
+    currentLineChat = { userId: c.userId, upTo: c.last };
+    const $ = (id) => document.getElementById(id);
+    $('moPaste').value = c.text.slice(-8000);
+    [...c.selected].slice(0, ORDER_MAX_PROOFS).forEach(attachLineImage);
+    applyPastedChat(true);
+    if (!$('moName').value) autoFill($('moName'), c.name);
+    fillKnownCustomer();
+}
+async function attachLineImage(id) {
+    const thumb = lineThumbs.get(id);
+    const entry = { url: "", preview: thumb && thumb !== 'error' ? thumb : "", state: 'uploading' };
+    orderProofs.push(entry);
+    renderOrderProofs();
+    try {
+        const src = await fetchLineImage(id, false);
+        if (!orderProofs.includes(entry)) return; // ลบรูปหรือเปิดออเดอร์อื่นไปแล้ว
+        entry.preview = src;
+        const blob = await (await fetch(src)).blob();
+        await uploadProof(entry, new File([blob], `line-${id}.jpg`, { type: blob.type }));
+    } catch (e) {
+        console.error("ดึงรูปจาก LINE ไม่สำเร็จ:", e);
+        entry.state = 'error';
+        if (orderProofs.includes(entry)) { renderOrderProofs(); showToast("ดึงรูปจาก LINE ไม่สำเร็จ แนบรูปเองแทน", "error"); }
+    }
+}
+async function clearLineChat(chat) {
+    try {
+        await gasPost({ action: "clearLineChat", ...chat });
+        lineChats = lineChats.filter(c => c.userId !== chat.userId || c.last > chat.upTo);
+    } catch (e) { showToast("ลบแชตออกจากกล่องไม่สำเร็จ: " + e.message, "error"); }
+    renderLineInbox();
+    renderOverviewExtras();
+}
+async function dismissChat(i) {
+    const c = lineChats[i];
+    if (!c || !(await customConfirm("เอาแชตนี้ออก", `เอาแชตของ ${c.name || 'ลูกค้า'} ออกจากกล่องนี้? แชตใน LINE ยังอยู่เหมือนเดิม`, ""))) return;
+    clearLineChat({ userId: c.userId, upTo: c.last });
+}
+
+Object.assign(window, { filterProducts, resetProductFilters, filterBulk, bulkApplyCost, setAutoStock, applyPastedChat: () => applyPastedChat(), fillKnownCustomer, findPendingMatch, useMatchedOrder, loadLineInbox, toggleLineImage, orderFromChat, dismissChat });

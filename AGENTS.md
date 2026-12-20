@@ -45,6 +45,7 @@
 - **ข้อความจากชีต/ออเดอร์ต้องผ่าน `esc()` ก่อนใส่ `innerHTML` ในหน้า admin เสมอ** · ลิงก์ที่กดได้ใช้ `safeHref()` · ปุ่มในตารางอ้างแถวด้วย index ห้ามฝังชื่อ/สลิปลงใน `onclick`
 - **หน้าร้านอ่าน CSV / admin อ่าน-เขียน GAS** → ทั้งคู่ต้องชี้ชีตเดียวกันเสมอ
 - **Orders + Users อยู่คนละไฟล์กับ Products** → ไฟล์ส่วนตัว (Script Properties → `PRIVATE_SHEET_ID`) ไม่แชร์สาธารณะ เพราะเป็นข้อมูลลูกค้า · admin อ่านออเดอร์ผ่าน GAS `getOrders` (ต้องมี ADMIN_KEY) ห้ามกลับไปอ่านผ่าน CSV
+- **ต้นทุนสินค้าอยู่ใน Script Properties (`cost:<ชื่อสินค้า>`)** ห้ามย้ายไปชีต Products หรือส่งออกทาง `getProducts` (เปิดสาธารณะ) · แชตลูกค้า (แท็บ `LineInbox`) เก็บได้เฉพาะในไฟล์ส่วนตัว
 - **ลำดับการ์ดบนหน้าร้าน** (เจ้าของสั่ง 14 ธ.ค. 2026) อยู่ที่ `sortForStorefront()` ใน `src/catalog.js` ที่เดียว: ถูกดูมากสุด 7 วัน → ถูกใส่ตะกร้ามากสุด → ที่เหลือของใหม่ขึ้นก่อน → ใบทริม/ใต้เครื่อง/คีฟ อยู่ล่าง · หน้าร้าน (`src/main.js`) กับการ์ดที่ prerender ต้องส่ง `popular` ชุดเดียวกันเสมอ ไม่งั้นการ์ดจะสลับที่ตอนหน้าโหลด
 - **คอลัมน์ชีต Products (เรียงตามนี้):** `name, size, price, note, image, tags, status, stock, sold_count, category`
 - อย่า commit คีย์/ความลับใหม่ลง repo สาธารณะ
@@ -55,6 +56,7 @@
 | `index.html` / `src/main.js` | หน้าร้านลูกค้า (storefront) |
 | `admin.html` / `src/adminApp.js` | หลังบ้าน (ยอดขาย, จัดการสินค้า, ปรับราคา/สต๊อก, promptpay) |
 | `src/insightText.js` | ข้อความไทย/อังกฤษของแท็บ Insight ในหลังบ้าน (key `admin.insight.*`) — ลงทะเบียนผ่าน `registerTranslations()` ใน `src/i18n.js` ตอนหน้า admin โหลด จึงไม่ถูกรวมในไฟล์ที่หน้าร้านโหลด |
+| `src/orderParse.js` | อ่านข้อความแชต LINE → ข้อมูลออเดอร์ (ไม่แตะ DOM) · แก้แล้วรัน `node scripts/test-order-parse.mjs` |
 | `strain.html` / `src/strain.js` | หน้าสายพันธุ์ (โครงเดียวใช้ทั้งหน้า static `/strain/<slug>/` และลิงก์เดิม `strain.html?s=`) |
 | `src/catalog.js` | ตรรกะสินค้าที่ใช้ร่วมกันทั้งหน้าร้าน หน้าสายพันธุ์ และตอน build: จัดกลุ่มแถว CSV เป็นสินค้า, slug, จัดประเภท, `esc()`/`jsArg()` (ต้องรันใน Node ได้ ห้ามแตะ DOM/`import.meta.env`) |
 | `src/strainView.js` | ของเฉพาะหน้าสายพันธุ์: ข้อความ 4 ภาษา, SEO meta/JSON-LD, HTML ของหน้า (ใช้ทั้งเบราว์เซอร์และตอน build · ข้อจำกัดเดียวกับ catalog.js) |

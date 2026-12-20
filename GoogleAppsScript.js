@@ -3,7 +3,7 @@
  * 🚀 ปรับปรุง: เพิ่มระบบ Register/Login ผ่าน Sheet "Users"
  */
 
-const GAS_VERSION = "V34-POPULAR";
+const GAS_VERSION = "V35-AUTO-ORDER";
 // ID ของ Google Sheet สินค้าของร้าน — ไฟล์เดียวกับที่หน้าร้านอ่าน CSV (ไม่ใช่ความลับ: ลิงก์ CSV ของไฟล์นี้อยู่ในหน้าเว็บอยู่แล้ว)
 // ⚠️ ห้ามเปลี่ยนเป็นค่าตัวอย่าง: ถ้า ID ผิด สคริปต์เปิดชีตไม่ได้ ออเดอร์ใหม่ ข้อมูลบัญชี และการแก้สินค้าจะล้มทั้งหมด
 // (21 พ.ย. 2026: วางไฟล์นี้ทับตอนอัปเป็น V30 ขณะบรรทัดนี้ยังเป็นค่าตัวอย่าง ทำให้หลังบ้านเปิดชีตไม่ได้)
@@ -116,6 +116,8 @@ function doGet(e) {
 
 function doPost(e) {
   try {
+    // V35: ข้อความจาก LINE OA (webhook) ไม่มี adminKey จึงตรวจด้วยรหัสลับใน URL แทน (?line=<LINE_HOOK_KEY>)
+    if (e.parameter && e.parameter.line) return handleLineWebhook_(e);
     const ss = getSS();
     const data = JSON.parse(e.postData.contents);
     const action = data.action;
@@ -240,6 +242,9 @@ function doPost(e) {
         const props = PropertiesService.getScriptProperties();
         const supplier = props.getProperty(oldKey);
         if (supplier) { props.setProperty(newKey, supplier); props.deleteProperty(oldKey); }
+        // V35: ต้นทุนย้ายตามชื่อใหม่ด้วย
+        const cost = props.getProperty(costKey_(targetName));
+        if (cost) { props.setProperty(costKey_(data.name), cost); props.deleteProperty(costKey_(targetName)); }
       }
       SpreadsheetApp.flush();
       return sendResponse({ result: "success" });
@@ -281,6 +286,17 @@ function doPost(e) {
       return sendResponse({ result: "success", saved: saved, removed: removed });
     }
 
+    // ===== V35: ต้นทุน + ตัดสต๊อกอัตโนมัติ + กล่องแชต LINE (ทุกคำสั่งต้องมี ADMIN_KEY) =====
+    if (action === "getAdminExtras") return sendResponse(getAdminExtras_());
+    if (action === "setCosts") return sendResponse(setCosts_(data.items));
+    if (action === "setAutoStock") {
+      PropertiesService.getScriptProperties().setProperty("AUTO_STOCK", data.on ? "on" : "off");
+      return sendResponse({ result: "success", autoStock: !!data.on });
+    }
+    if (action === "getLineInbox") return sendResponse(getLineInbox_());
+    if (action === "getLineImage") return sendResponse(getLineImage_(data.messageId, data.preview === true));
+    if (action === "clearLineChat") return sendResponse(clearLineChat_(data.userId, data.upTo));
+
     // ===== แก้ราคา/สต๊อกหลายแถวในคำสั่งเดียว (หน้า "ราคา / สต๊อก") =====
     // แก้ในแถวเดิม ไม่ลบ-เขียนใหม่ · items: [{ name, size, price, stock }]
     if (action === "bulkUpdate") {
@@ -297,9 +313,12 @@ function doPost(e) {
       let updated = 0;
       items.forEach(it => {
         const i = index[key(it.name, it.size)];
-        const price = Number(it.price), stock = parseInt(it.stock);
+        // V35: ไม่ส่ง stock มา = คงสต๊อกในชีตไว้ (อาจเพิ่งถูกตัดอัตโนมัติระหว่างที่แอดมินเปิดหน้านี้ค้างอยู่)
+        const keepStock = it.stock === undefined && i !== undefined;
+        const price = Number(it.price), stock = keepStock ? 0 : parseInt(it.stock);
         if (i === undefined || !(price > 0) || isNaN(stock) || stock < 0) { notFound.push(it.name + " " + (it.size || "")); return; }
         values[i][2] = price;
+        if (keepStock) { updated++; return; }
         values[i][7] = stock;
         values[i][6] = stock > 0 ? "มีของ" : "หมด";
         updated++;
@@ -365,6 +384,7 @@ function doPost(e) {
 
     // ===== UPDATE ORDER STATUS (รับยอด / จัดส่ง) =====
     if (action === "updateStatus") {
+      lockOrders_();
       const oSheet = getPrivateSS().getSheetByName(SHEET_ORDERS);
       if (!oSheet) return sendResponse({ error: "Orders sheet missing" });
 
@@ -403,6 +423,7 @@ function doPost(e) {
 
       if (target === -1) return sendResponse({ error: "Order not found" });
 
+      const prevStatus = String(rows[target][sCol] || "");
       oSheet.getRange(target + 1, sCol + 1).setValue(data.status);
       if (data.tracking) {
         // ยังไม่มีคอลัมน์เลขพัสดุ → สร้างต่อท้ายหัวตาราง (เดิมเลขที่กรอกหายไปเฉยๆ)
@@ -413,13 +434,15 @@ function doPost(e) {
         }
         oSheet.getRange(target + 1, trackIdx + 1).setValue(cellSafe_(String(data.tracking)));
       }
+      const stock = syncOrderStockSafe_(oSheet, target + 1, prevStatus, data.status);
       SpreadsheetApp.flush();
-      return sendResponse({ result: "success" });
+      return sendResponse({ result: "success", stock: stock });
     }
 
     // ===== V33: แอดมินบันทึกออเดอร์เอง (ออเดอร์ที่ปิดการขายใน LINE / โทร / หน้าร้าน) =====
     // ไม่อยู่ใน PUBLIC_ACTIONS จึงต้องมี ADMIN_KEY · ไม่ส่งอีเมลแจ้งร้าน/ลูกค้า (แอดมินเป็นคนบันทึกเอง)
     if (action === "addOrder") {
+      lockOrders_();
       const oSheet = ordersSheet_();
       const o = data.order || {};
       const cols = orderExtraCols_(oSheet);
@@ -432,12 +455,14 @@ function doPost(e) {
       oSheet.appendRow(row);
       SpreadsheetApp.flush();
       const last = oSheet.getLastRow();
-      return sendResponse({ result: "success", date: oSheet.getRange(last, 1).getDisplayValue() });
+      const stock = syncOrderStockSafe_(oSheet, last, "", row[9]);
+      return sendResponse({ result: "success", date: oSheet.getRange(last, 1).getDisplayValue(), stock: stock });
     }
 
     // ===== V33: แก้ออเดอร์ที่มีอยู่ (เปลี่ยนสินค้า/ยอด/ข้อมูลลูกค้า/แนบหลักฐาน) =====
     // ค้นแถวด้วยชื่อ + สลิป + วันที่ เดิม (แบบเดียวกับ updateStatus) · วันที่ของออเดอร์ไม่ถูกแก้
     if (action === "updateOrder") {
+      lockOrders_();
       const oSheet = getPrivateSS().getSheetByName(SHEET_ORDERS);
       if (!oSheet) return sendResponse({ error: "Orders sheet missing" });
       const cols = orderExtraCols_(oSheet);
@@ -445,11 +470,13 @@ function doPost(e) {
       if (target === -1) return sendResponse({ error: "Order not found" });
       const range = oSheet.getRange(target + 1, 1, 1, cols.width);
       const row = range.getValues()[0];
+      const prevStatus = String(row[9] || "");
       writeOrderFields_(row, data.order || {}, cols, false);
       // เขียนทั้งแถวกลับ: ข้อความเดิมที่ขึ้นต้นด้วย = + - @ ต้องใส่ ' กลับ ไม่งั้นชีตตีเป็นสูตร
       range.setValues([row.map(cellSafe_)]);
+      const stock = syncOrderStockSafe_(oSheet, target + 1, prevStatus, row[9]);
       SpreadsheetApp.flush();
-      return sendResponse({ result: "success" });
+      return sendResponse({ result: "success", stock: stock });
     }
 
     return sendResponse({ error: "UNKNOWN_ACTION: " + action });
@@ -465,7 +492,7 @@ function doPost(e) {
 // ⚠️ ชื่อคอลัมน์ใหม่ห้ามมีคำว่า "หมายเหตุ"/"เลขพัสดุ"/"สลิป"/"ยอด"/"วันที่" เพราะ updateStatus และหน้า admin ค้นคอลัมน์ด้วยคำบางส่วน
 // ============================================================
 const ORDER_BASE_HEADERS = ["วันที่", "ชื่อ", "เบอร์โทร", "ที่อยู่", "mapUrl", "รายการ", "ยอดรวม", "สลิป", "ชำระเงิน", "สถานะ"];
-const ORDER_EXTRA_HEADERS = { channel: "ช่องทาง", shipping: "ค่าส่ง", discount: "ส่วนลด", proofs: "หลักฐาน", note: "โน้ตแอดมิน", edited: "แก้ไขล่าสุด" };
+const ORDER_EXTRA_HEADERS = { channel: "ช่องทาง", shipping: "ค่าส่ง", discount: "ส่วนลด", proofs: "หลักฐาน", note: "โน้ตแอดมิน", edited: "แก้ไขล่าสุด", stockCut: "ตัดคลังแล้ว" };
 
 function ordersSheet_() {
   const pss = getPrivateSS();
@@ -535,6 +562,280 @@ function findOrderRow_(sheet, name, slip, date) {
     if (wantDate && String(display[i][0]).trim() === wantDate) { target = i; break; }
   }
   return target;
+}
+
+// ============================================================
+// V35: ต้นทุนสินค้า (เห็นเฉพาะแอดมิน)
+// เก็บใน Script Properties แบบเดียวกับผู้จำหน่าย: key = "cost:<ชื่อตัวพิมพ์เล็ก>" ค่า = JSON { "<ขนาดตัวพิมพ์ใหญ่>": บาท }
+// ⚠️ ห้ามย้ายไปชีต Products หรือส่งออกทาง getProducts: ชีตนั้นและคำสั่งนั้นเปิดสาธารณะ
+// ============================================================
+const COST_PREFIX = "cost:";
+function costKey_(name) { return COST_PREFIX + String(name || "").trim().toLowerCase(); }
+function sizeKey_(size) { return String(size || "").trim().toUpperCase() || "STANDARD"; }
+
+function getAdminExtras_() {
+  const all = PropertiesService.getScriptProperties().getProperties();
+  const costs = {};
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf(COST_PREFIX) !== 0) return;
+    try { costs[k.slice(COST_PREFIX.length)] = JSON.parse(all[k]); } catch (e) {}
+  });
+  return {
+    result: "success",
+    costs: costs,
+    autoStock: all.AUTO_STOCK !== "off",
+    line: !!(all.LINE_CHANNEL_ACCESS_TOKEN && all.LINE_HOOK_KEY && all.PRIVATE_SHEET_ID)
+  };
+}
+
+// items: [{ name, costs: { ขนาด: บาท }, replace }] · ค่าว่าง/0 = ลบต้นทุนของขนาดนั้น · replace = แทนที่ทุกขนาดของสินค้านี้
+function setCosts_(items) {
+  if (!Array.isArray(items) || !items.length) return { error: "NO_ITEMS" };
+  const props = PropertiesService.getScriptProperties();
+  const all = props.getProperties();
+  const write = {};
+  items.forEach(function (it) {
+    const key = costKey_(it && it.name);
+    if (key === COST_PREFIX) return;
+    let map = {};
+    if (!it.replace) { try { map = JSON.parse(write[key] || all[key] || "{}"); } catch (e) {} }
+    Object.keys(it.costs || {}).forEach(function (size) {
+      const v = Number(it.costs[size]);
+      if (isFinite(v) && v > 0) map[sizeKey_(size)] = Math.round(v * 100) / 100;
+      else delete map[sizeKey_(size)];
+    });
+    write[key] = JSON.stringify(map);
+  });
+  Object.keys(write).forEach(function (k) { if (write[k] === "{}") { props.deleteProperty(k); delete write[k]; } });
+  if (Object.keys(write).length) props.setProperties(write);
+  return { result: "success" };
+}
+
+// ============================================================
+// V35: ตัดสต๊อกอัตโนมัติเมื่อขายได้ (ชำระเงินแล้ว / อยู่ระหว่างจัดส่ง / จัดส่งสำเร็จ) และคืนเมื่อยกเลิกหรือแก้รายการ
+// คอลัมน์ "ตัดคลังแล้ว" จำว่าออเดอร์นี้ตัดอะไรไปเท่าไร (JSON [[ชื่อ, ขนาด, จำนวนขาย, จำนวนที่ตัดสต๊อกจริง]]) จึงไม่ตัดซ้ำและคืนได้ตรง
+// ออเดอร์ที่ขายไปแล้วก่อน V35 (ไม่มีข้อมูลในคอลัมน์นี้) ไม่ถูกตัดย้อนหลัง
+// ============================================================
+const SOLD_STATUSES = ["ชำระเงินแล้ว", "อยู่ระหว่างจัดส่ง", "จัดส่งสำเร็จ"];
+
+// กันสองคำสั่งเขียนออเดอร์/สต๊อกพร้อมกัน · Apps Script ปล่อยล็อกเองเมื่อจบคำสั่ง
+function lockOrders_() { LockService.getScriptLock().waitLock(20000); }
+
+function parseItemsText_(text) {
+  const out = [], re = /\s*(.+?)\s*\[([^\]]*)\]\s*x(\d+)\s*(?:,|$)/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) out.push({ name: m[1].trim(), size: m[2].trim(), qty: parseInt(m[3], 10) });
+  return out;
+}
+
+function syncOrderStockSafe_(oSheet, rowNumber, prevStatus, newStatus) {
+  // สต๊อกพลาดต้องไม่ทำให้ออเดอร์ที่บันทึกไปแล้วตอบว่าล้มเหลว (แอดมินจะบันทึกซ้ำ)
+  try { return syncOrderStock_(oSheet, rowNumber, prevStatus, newStatus); }
+  catch (err) { return { error: String(err).slice(0, 200) }; }
+}
+
+function syncOrderStock_(oSheet, rowNumber, prevStatus, newStatus) {
+  const sold = SOLD_STATUSES.indexOf(String(newStatus).trim()) !== -1;
+  const wasSold = SOLD_STATUSES.indexOf(String(prevStatus).trim()) !== -1;
+  const autoOn = PropertiesService.getScriptProperties().getProperty("AUTO_STOCK") !== "off";
+  const cols = orderExtraCols_(oSheet);
+  const order = oSheet.getRange(rowNumber, 1, 1, cols.width).getValues()[0];
+  let before = [];
+  try { before = JSON.parse(order[cols.stockCut] || "[]"); } catch (e) {}
+  if (!before.length && (!sold || wasSold || !autoOn)) return { cut: [], missing: [] };
+
+  const sheet = getSS().getSheetByName(SHEET_PRODUCTS);
+  const last = sheet ? sheet.getLastRow() : 0;
+  if (last < 2) return { cut: [], missing: [] };
+  const rows = sheet.getRange(2, 1, last - 1, 9).getValues();
+  // ชื่อในออเดอร์ถูกตัด , [ ] ออก (ใช้เป็นตัวคั่น) จึงต้องตัดชื่อในชีตแบบเดียวกันก่อนเทียบ
+  const key = function (n, sz) { return String(n).replace(/[,\[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase() + "|" + sizeKey_(sz); };
+  const index = {};
+  rows.forEach(function (r, i) { const k = key(r[0], r[1]); if (index[k] === undefined) index[k] = i; });
+  const touched = {};
+  const change = function (i, soldDelta, stockDelta) {
+    const hadStock = String(rows[i][7]).trim() !== "";
+    rows[i][8] = Math.max(0, (parseInt(rows[i][8], 10) || 0) + soldDelta);
+    if (hadStock && stockDelta) {
+      const was = parseInt(rows[i][7], 10) || 0, now = Math.max(0, was + stockDelta);
+      rows[i][7] = now;
+      if (now <= 0) rows[i][6] = "หมด"; else if (was <= 0) rows[i][6] = "มีของ";
+    }
+    touched[i] = true;
+  };
+
+  before.forEach(function (b) { const i = index[key(b[0], b[1])]; if (i !== undefined) change(i, -b[2], b[3]); });
+  const after = [], cut = [], missing = [];
+  if (sold) {
+    parseItemsText_(order[5]).forEach(function (it) {
+      const i = index[key(it.name, it.size)];
+      if (i === undefined) { missing.push((it.name + " " + it.size).trim()); return; }
+      const tracked = String(rows[i][7]).trim() !== "";
+      const take = tracked ? Math.min(Math.max(0, parseInt(rows[i][7], 10) || 0), it.qty) : 0;
+      change(i, it.qty, -take);
+      after.push([it.name, it.size, it.qty, take]);
+      cut.push({ name: it.name, size: it.size, qty: it.qty, left: tracked ? rows[i][7] : null });
+    });
+  }
+  Object.keys(touched).forEach(function (i) {
+    sheet.getRange(Number(i) + 2, 7, 1, 3).setValues([[rows[i][6], rows[i][7], rows[i][8]]]);
+  });
+  oSheet.getRange(rowNumber, cols.stockCut + 1).setValue(after.length ? JSON.stringify(after) : "");
+  return { cut: cut, missing: missing };
+}
+
+// ============================================================
+// V35: กล่องแชต LINE — ข้อความ รูปสลิป และโลเคชันที่ลูกค้าส่งเข้า LINE OA มารอในหลังบ้าน กดครั้งเดียวเป็นออเดอร์
+// ตั้งค่า (ขั้นตอนใน SETUP_BACKEND.md หัวข้อ V35): Script Properties → LINE_CHANNEL_ACCESS_TOKEN แล้ว Run ฟังก์ชัน setupLine
+// - แชตเป็นข้อมูลลูกค้า เก็บได้เฉพาะในไฟล์ส่วนตัว (ต้องตั้ง PRIVATE_SHEET_ID) ไม่ตั้ง = ไม่เก็บอะไรเลย
+// - เก็บไม่เกิน LINE_KEEP_DAYS วัน และลบทันทีเมื่อแอดมินบันทึกเป็นออเดอร์หรือกดซ่อน
+// - ไม่ตอบลูกค้าและไม่ส่งข้อความใดๆ ออกไป · รูปอยู่ที่ LINE จนกว่าแอดมินจะเปิดดู
+// ============================================================
+const SHEET_LINE = "LineInbox";
+const LINE_KEEP_DAYS = 14;
+const LINE_MAX_ROWS = 3000;
+// URL เว็บแอปของร้าน (ไม่ใช่ความลับ: อยู่ในไฟล์ JS ของหน้าเว็บอยู่แล้ว) ใช้ตั้ง webhook ใน setupLine
+const WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzeIzx7TfWU3gE7gmDirv0J_EJWFLOz8oi7b_pywprfBDSrb0y2ptTzOfAsp0F2qswOdg/exec";
+
+function lineSheet_(create) {
+  const id = PropertiesService.getScriptProperties().getProperty("PRIVATE_SHEET_ID");
+  if (!id) return null; // ห้ามใช้ getPrivateSS(): ถ้าไม่ได้ตั้งค่าไว้ มันจะคืนไฟล์สาธารณะ
+  const pss = SpreadsheetApp.openById(id);
+  let sheet = pss.getSheetByName(SHEET_LINE);
+  if (!sheet && create) {
+    sheet = pss.insertSheet(SHEET_LINE);
+    sheet.appendRow(["ts", "userId", "type", "messageId", "text"]);
+  }
+  return sheet;
+}
+
+function handleLineWebhook_(e) {
+  const key = PropertiesService.getScriptProperties().getProperty("LINE_HOOK_KEY");
+  if (!key || e.parameter.line !== key) return denyResponse_();
+  const body = JSON.parse((e.postData && e.postData.contents) || "{}");
+  const rows = [];
+  (body.events || []).forEach(function (ev) {
+    const src = ev.source || {}, msg = ev.message || {};
+    if (ev.type !== "message" || src.type !== "user" || !src.userId) return;
+    let text = "";
+    if (msg.type === "text") text = String(msg.text || "").slice(0, 3000);
+    else if (msg.type === "location") {
+      text = "ที่อยู่: " + [msg.title, msg.address].filter(String).join(" ").slice(0, 400) +
+        "\nhttps://www.google.com/maps?q=" + Number(msg.latitude) + "," + Number(msg.longitude);
+    } else if (msg.type !== "image") return;
+    // ใส่ ' นำหน้า: เก็บเป็นข้อความเสมอ (เลข messageId ยาวเกินตัวเลขของชีต และข้อความลูกค้าต้องไม่กลายเป็นสูตร)
+    rows.push([Number(ev.timestamp) || Date.now(), "'" + src.userId, msg.type, "'" + msg.id, "'" + text]);
+  });
+  if (rows.length) {
+    lockOrders_();
+    const sheet = lineSheet_(true);
+    if (sheet) {
+      const last = sheet.getLastRow();
+      // LINE ส่งซ้ำได้ถ้าคิดว่าเราไม่ตอบ: ข้ามข้อความที่มีอยู่แล้ว
+      const from = Math.max(2, last - 199);
+      const seen = last < 2 ? [] : sheet.getRange(from, 4, last - from + 1, 1).getValues().map(function (r) { return String(r[0]); });
+      const fresh = rows.filter(function (r) { return seen.indexOf(r[3].slice(1)) === -1; });
+      fresh.forEach(function (r) { sheet.appendRow(r); });
+    }
+  }
+  return sendResponse({ result: "success" });
+}
+
+function rewriteLineRows_(sheet, keep) {
+  const last = sheet.getLastRow();
+  if (last > 1) sheet.getRange(2, 1, last - 1, 5).clearContent();
+  if (keep.length) sheet.getRange(2, 1, keep.length, 5).setValues(keep.map(function (r) {
+    return [r[0], "'" + r[1], r[2], "'" + r[3], "'" + r[4]];
+  }));
+}
+
+function getLineInbox_() {
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token || !props.getProperty("LINE_HOOK_KEY") || !props.getProperty("PRIVATE_SHEET_ID")) return { result: "success", ready: false, chats: [] };
+  lockOrders_();
+  const sheet = lineSheet_(false);
+  if (!sheet || sheet.getLastRow() < 2) return { result: "success", ready: true, chats: [] };
+  const all = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
+  const oldest = Date.now() - LINE_KEEP_DAYS * 86400000;
+  const rows = all.filter(function (r) { return Number(r[0]) > oldest; }).slice(-LINE_MAX_ROWS);
+  if (rows.length !== all.length) rewriteLineRows_(sheet, rows);
+  SpreadsheetApp.flush();
+  LockService.getScriptLock().releaseLock(); // ปล่อยก่อนไปถามชื่อจาก LINE ข้อความใหม่จะได้ไม่ต้องรอ
+
+  const byUser = {};
+  rows.forEach(function (r) {
+    (byUser[r[1]] = byUser[r[1]] || []).push({ ts: Number(r[0]), type: String(r[2]), id: String(r[3]), text: String(r[4]) });
+  });
+  const chats = Object.keys(byUser).map(function (id) {
+    const list = byUser[id].sort(function (a, b) { return a.ts - b.ts; }).slice(-60);
+    return { userId: id, last: list[list.length - 1].ts, messages: list };
+  }).sort(function (a, b) { return b.last - a.last; }).slice(0, 40);
+  const cache = CacheService.getScriptCache();
+  chats.forEach(function (c) {
+    const k = "lineName:" + c.userId;
+    let name = cache.get(k);
+    if (name === null) {
+      name = "";
+      try {
+        const res = UrlFetchApp.fetch("https://api.line.me/v2/bot/profile/" + encodeURIComponent(c.userId), { headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true });
+        if (res.getResponseCode() === 200) name = JSON.parse(res.getContentText()).displayName || "";
+      } catch (err) {}
+      cache.put(k, name, name ? 21600 : 600);
+    }
+    c.name = name;
+  });
+  return { result: "success", ready: true, chats: chats };
+}
+
+function getLineImage_(messageId, preview) {
+  const id = String(messageId || "");
+  if (!/^\d+$/.test(id)) return { error: "BAD_ID" };
+  const token = PropertiesService.getScriptProperties().getProperty("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) return { error: "LINE_NOT_READY" };
+  const res = UrlFetchApp.fetch("https://api-data.line.me/v2/bot/message/" + id + "/content" + (preview ? "/preview" : ""), { headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) return { error: "LINE_IMAGE_" + res.getResponseCode() };
+  const blob = res.getBlob();
+  const mime = String(blob.getContentType() || "");
+  if (mime.indexOf("image/") !== 0) return { error: "NOT_IMAGE" };
+  return { result: "success", mime: mime, data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ลบแชตของลูกค้าคนนี้ถึงเวลา upTo (ข้อความที่เข้ามาหลังจากนั้นยังอยู่)
+function clearLineChat_(userId, upTo) {
+  lockOrders_();
+  const sheet = lineSheet_(false);
+  if (!sheet || sheet.getLastRow() < 2) return { result: "success" };
+  const all = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
+  rewriteLineRows_(sheet, all.filter(function (r) { return String(r[1]) !== String(userId) || Number(r[0]) > Number(upTo); }));
+  return { result: "success" };
+}
+
+/**
+ * ▶️ ตั้งค่ากล่องแชต LINE (V35) — เลือกฟังก์ชันนี้ใน editor แล้วกด Run หนึ่งครั้งก่อน Deploy
+ * - ครั้งแรกจะขออนุญาต "เชื่อมต่อบริการภายนอก" (ใช้คุยกับ LINE) ให้กดอนุญาตจนจบ · ยังไม่ใช้ LINE ก็ต้องอนุญาต
+ * - มี LINE_CHANNEL_ACCESS_TOKEN แล้ว: สร้างรหัสลับและตั้ง Webhook URL ให้เอง · ถ้ามี webhook ของระบบอื่นอยู่จะไม่ทับ
+ */
+function setupLine() {
+  const props = PropertiesService.getScriptProperties();
+  UrlFetchApp.fetch("https://api.line.me/", { muteHttpExceptions: true }); // บังคับให้ขอสิทธิ์
+  const token = props.getProperty("LINE_CHANNEL_ACCESS_TOKEN");
+  if (!token) { Logger.log("อนุญาตสิทธิ์แล้ว · ยังไม่ได้ใส่ LINE_CHANNEL_ACCESS_TOKEN ใน Script Properties"); return; }
+  if (!props.getProperty("PRIVATE_SHEET_ID")) { Logger.log("ต้องตั้ง PRIVATE_SHEET_ID ก่อน (แชตลูกค้าห้ามอยู่ในไฟล์สาธารณะ)"); return; }
+  const url = "https://api.line.me/v2/bot/channel/webhook/endpoint";
+  const headers = { Authorization: "Bearer " + token };
+  const cur = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true });
+  if (cur.getResponseCode() === 401) { Logger.log("token ไม่ถูกต้อง ออกใหม่ใน LINE Developers"); return; }
+  const now = cur.getResponseCode() === 200 ? String(JSON.parse(cur.getContentText()).endpoint || "") : "";
+  if (now && now.indexOf(WEBAPP_URL) !== 0) { Logger.log("LINE OA นี้มี webhook ของระบบอื่นอยู่แล้ว จึงไม่ทับให้: " + now); return; }
+  if (!props.getProperty("LINE_HOOK_KEY")) props.setProperty("LINE_HOOK_KEY", (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ""));
+  const res = UrlFetchApp.fetch(url, {
+    method: "put", contentType: "application/json", headers: headers, muteHttpExceptions: true,
+    payload: JSON.stringify({ endpoint: WEBAPP_URL + "?line=" + props.getProperty("LINE_HOOK_KEY") })
+  });
+  Logger.log(res.getResponseCode() === 200
+    ? "ตั้ง webhook สำเร็จ · เหลือเปิดสวิตช์ Use webhook ใน LINE Developers"
+    : "ตั้ง webhook ไม่สำเร็จ: " + res.getContentText());
 }
 
 // ============================================================

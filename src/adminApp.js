@@ -132,6 +132,7 @@ function compressImage(file, maxWidth = 1000, quality = 0.8) {
 
 // --- TAB SYSTEM ---
 function switchTab(tabId) {
+    if (staff) tabId = 'orders';
     document.querySelectorAll('main').forEach(m => m.classList.add('hidden'));
     const viewEl = document.getElementById('view-' + tabId);
     if (viewEl) viewEl.classList.remove('hidden');
@@ -139,12 +140,14 @@ function switchTab(tabId) {
     document.querySelectorAll('.admin-tab').forEach(b => b.classList.remove('admin-tab-active'));
     const activeBtn = document.getElementById('tab-' + tabId);
     if(activeBtn) activeBtn.classList.add('admin-tab-active');
+    activeBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); // มือถือ: แถบเมนูเลื่อนแนวนอนได้
 
     if (tabId === 'products') loadProducts();
     else if (tabId === 'insight') loadInsights();
     else if (tabId === 'orders') { loadData(); loadLineInbox(); }
     else if (tabId === 'bulk') loadBulkEditor();
     else if (tabId === 'promptpay') loadPromptpayData();
+    else if (tabId === 'staff') loadStaff();
     else loadData();
 }
 
@@ -349,16 +352,24 @@ async function saveBulkLegacy(changed, status) {
 }
 
 // --- AUTH ---
+// V36: staff = null คือแอดมิน · ไม่ใช่ null คือพนักงาน { name, perms }
+// ใช้เลือกว่าจะแสดงอะไรเท่านั้น สิทธิ์จริงตรวจที่ Apps Script ทุกคำสั่ง (แก้ค่านี้ในเบราว์เซอร์ก็ไม่ได้ข้อมูลเพิ่ม)
+let staff = null;
+async function verifyKey(key) {
+    const res = await fetch(GAS_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: "verifyAdmin", adminKey: key })
+    });
+    const j = await res.json();
+    if (j.result !== "success") throw new Error(j.error || "unauthorized");
+    staff = j.role === 'emp' ? { name: j.name || '', perms: j.perms || {} } : null;
+    if (staff) sessionStorage.setItem('staff', JSON.stringify(staff)); else sessionStorage.removeItem('staff');
+}
 async function checkPass() {
     const key = document.getElementById('passInput').value;
     try {
-        const res = await fetch(GAS_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain' },
-            body: JSON.stringify({ action: "verifyAdmin", adminKey: key })
-        });
-        const j = await res.json();
-        if (j.result !== "success") throw new Error(j.error || "unauthorized");
+        await verifyKey(key);
         sessionStorage.setItem('adminKey', key);
         localStorage.setItem('adminAuth', 'true');
         showToast(t('admin.toast.loginSuccess'), "success");
@@ -371,11 +382,29 @@ async function checkPass() {
 function showDashboard() {
     document.getElementById('loginOverlay').classList.add('hidden');
     document.getElementById('dashboard').classList.remove('hidden');
-    switchTab('overview');
-    loadExtras().then(loadLineInbox);
+    document.body.classList.toggle('is-emp', !!staff);
+    if (staff) {
+        const all = staff.perms.allOrders;
+        document.getElementById('ordersIntro').textContent = `เข้าใช้ในชื่อ ${staff.name} · ${all ? 'เห็นออเดอร์ทั้งร้าน' : 'เห็นเฉพาะออเดอร์ที่คุณบันทึก'} · ถ้าต้องแก้หรือยกเลิก ให้แจ้งเจ้าของร้าน`;
+        switchTab('orders');
+    } else {
+        switchTab('overview');
+        loadExtras().then(loadLineInbox);
+    }
     startAutoRefresh();
 }
-function logout() { localStorage.removeItem('adminAuth'); sessionStorage.removeItem('adminKey'); location.reload(); }
+function logout() { localStorage.removeItem('adminAuth'); sessionStorage.removeItem('adminKey'); sessionStorage.removeItem('staff'); location.reload(); }
+
+// เปิดหน้าใหม่ทั้งที่ล็อกอินค้างไว้: พนักงานต้องตรวจสิทธิ์ล่าสุดก่อน เผื่อแอดมินเพิ่งเปลี่ยนหรือปิดรหัส
+async function resumeSession() {
+    const saved = sessionStorage.getItem('staff');
+    if (saved) {
+        staff = JSON.parse(saved);
+        try { await verifyKey(sessionStorage.getItem('adminKey')); }
+        catch (e) { if (e.message === 'UNAUTHORIZED') return logout(); }
+    }
+    showDashboard();
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     try {
@@ -389,7 +418,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('passInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') checkPass(); });
 
         // ต้องมีรหัสใน sessionStorage ด้วย ไม่งั้นคำสั่งทุกตัวจะโดน GAS ปฏิเสธ
-        if (localStorage.getItem('adminAuth') === 'true' && sessionStorage.getItem('adminKey')) showDashboard();
+        if (localStorage.getItem('adminAuth') === 'true' && sessionStorage.getItem('adminKey')) resumeSession();
     } catch (err) {
         console.error("Initialization error:", err);
     }
@@ -406,6 +435,7 @@ async function loadData({ silent = false } = {}) {
             body: withAdminKey({ action: "getOrders" })
         });
         const rows = await res.json();
+        if (staff && rows?.error === 'UNAUTHORIZED') return logout(); // แอดมินปิดรหัสพนักงานคนนี้แล้ว
         if (!Array.isArray(rows) || rows.length < 2) {
             rawOrders = []; processSales();
             // ชีตออเดอร์ว่าง (ร้านใหม่) ก็ต้องโหลดผู้จำหน่าย ไม่งั้นช่องผู้จำหน่ายและปุ่มนำเข้าใช้ไม่ได้จนกว่าจะมีออเดอร์แรก
@@ -438,7 +468,7 @@ const supplierKey = (name) => (name || "").toString().trim().toLowerCase();
 const supplierOf = (name) => (suppliers && suppliers[supplierKey(name)]) || "";
 
 async function loadSuppliers() {
-    if (!GAS_URL || !sessionStorage.getItem('adminKey')) return;
+    if (staff || !GAS_URL || !sessionStorage.getItem('adminKey')) return;
     try {
         const res = await fetch(GAS_URL, {
             method: 'POST',
@@ -1183,7 +1213,9 @@ function renderOrdersTable() {
         const shippingFee = getVal(["ค่าส่ง", "shipping"]) || "";
         const dateRaw = getVal(["วันที่-เวลา", "วันที่", "Timestamp", "date"]);
         const dateStr = dateRaw ? dateRaw.toString().split('GMT')[0].trim() : "N/A";
-        const total = parseFloat(getVal(["ยอดรวม", "ราคา", "total", "price"]) || 0);
+        const totalRaw = getVal(["ยอดรวม", "ราคา", "total", "price"]);
+        const total = parseFloat(totalRaw || 0);
+        const recordedBy = orderField(order, ["ผู้บันทึก"]).replace(/\s*#\w+$/, '').trim();
         const displayStatus = {
             'รอดำเนินการ': t('admin.orders.pending'),
             'ชำระเงินแล้ว': t('admin.orders.paid'),
@@ -1220,9 +1252,10 @@ function renderOrdersTable() {
                                 </button>` : ''}
                             </li>`).join('')}
                         </ul>` : ''}
-                        ${channel || note ? `
+                        ${channel || note || recordedBy ? `
                         <div class="mt-2 flex flex-wrap items-start gap-1.5 text-[11px]">
                             ${channel ? `<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-bold">${esc(channel)}</span>` : ''}
+                            ${recordedBy ? `<span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 font-bold">บันทึกโดย ${esc(recordedBy)}</span>` : ''}
                             ${note ? `<span class="text-slate-500 whitespace-pre-line">📝 ${esc(note)}</span>` : ''}
                         </div>` : ''}
                         ${proofs.length ? `
@@ -1232,7 +1265,7 @@ function renderOrdersTable() {
                     </div>
                 </td>
                 <td class="order-total px-6 py-4 w-[120px] font-bold text-slate-700 font-mono text-sm text-right" data-label="${esc(t('admin.orders.total'))}">
-                    ${total.toLocaleString()} ฿
+                    ${staff && totalRaw === '' ? '–' : `${total.toLocaleString()} ฿`}
                     ${shippingFee && shippingFee !== "0" ? `<div class="text-[9px] text-slate-400 font-normal">${t('admin.orders.shipping')} ${esc(shippingFee)}</div>` : ''}
                     ${eco && eco.profit !== null ? `<div class="text-[11px] font-medium ${eco.profit < 0 ? 'text-red-600' : 'text-emerald-700'} whitespace-nowrap">กำไร ${Math.round(eco.profit).toLocaleString()} ฿</div>` : ''}
                 </td>
@@ -1246,7 +1279,7 @@ function renderOrdersTable() {
                         </span>
                     </div>
                 </td>
-                <td class="order-actions px-6 py-4 w-[250px] text-right">
+                ${staff ? '' : `<td class="order-actions px-6 py-4 w-[250px] text-right">
                     <div class="flex justify-end gap-2 flex-wrap">
                         <button onclick="window.editOrderAt(${vi})"
                                 class="flex items-center gap-1.5 px-3 py-2 bg-white text-slate-700 text-xs font-bold rounded-xl border border-slate-200 hover:bg-slate-50 transition active:scale-95 shadow-sm">
@@ -1282,7 +1315,7 @@ function renderOrdersTable() {
                             ${t('admin.orders.cancel')}
                         </button>` : ''}
                     </div>
-                </td>
+                </td>`}
             </tr>`;
     }).join('');
 
@@ -2261,9 +2294,6 @@ async function getGasVersionNum() {
 
 function buildOrderProductList() {
     orderProductIndex = new Map();
-    const list = document.getElementById('moProductList');
-    if (!list) return;
-    const opts = [];
     rawProducts.forEach(p => {
         const name = (p.name || "").toString().trim();
         if (!name) return;
@@ -2271,9 +2301,69 @@ function buildOrderProductList() {
         const label = size ? `${name} [${size}]` : name;
         if (orderProductIndex.has(label)) return;
         orderProductIndex.set(label, { name, size, price: Number(p.price) || 0, stock: p.stock });
-        opts.push(`<option value="${esc(label)}">${esc((Number(p.price) || 0).toLocaleString())} ฿ · คงเหลือ ${esc(p.stock ?? "-")}</option>`);
     });
-    list.innerHTML = opts.join('');
+}
+
+// รายการเลือกสินค้าใต้ช่องชื่อ (แทน <datalist> ที่เบราว์เซอร์เปิดยาวบังทั้งฟอร์มและกำหนดขนาดไม่ได้)
+// สินค้าละแถว ขนาดเป็นปุ่ม · อยู่ในเนื้อฟอร์มจริง ไม่ลอย จึงไม่บังช่องอื่นและไม่ถูกขอบหน้าต่างตัด
+function attachProductPicker(row, nameEl) {
+    const box = row.querySelector('.mo-picker');
+    let labels = [], active = -1;
+    const close = () => { box.classList.add('hidden'); nameEl.setAttribute('aria-expanded', 'false'); active = -1; };
+    const setActive = (i) => {
+        const btns = box.querySelectorAll('button');
+        if (!btns.length) return;
+        btns[active]?.classList.remove('is-active');
+        active = (i + btns.length) % btns.length;
+        btns[active].classList.add('is-active');
+        btns[active].scrollIntoView({ block: 'nearest' });
+    };
+    const open = (query) => {
+        const words = query.toLowerCase().replace(/[\[\]]/g, ' ').split(/\s+/).filter(Boolean);
+        const groups = new Map();
+        for (const [label, p] of orderProductIndex) {
+            if (!words.every(w => label.toLowerCase().includes(w))) continue;
+            if (!groups.has(p.name)) groups.set(p.name, []);
+            groups.get(p.name).push([label, p]);
+        }
+        labels = [];
+        box.innerHTML = [...groups].map(([name, sizes]) => `<div class="mo-pick"><span>${esc(name)}</span><div>${sizes.map(([label, p]) => {
+            labels.push(label);
+            const out = String(p.stock ?? '').trim() !== '' && !(Number(p.stock) > 0);
+            return `<button type="button" tabindex="-1" data-k="${labels.length - 1}" class="${out ? 'is-out' : ''}"><b>${esc(p.size || 'เลือก')}</b> ${p.price.toLocaleString()} ฿${out ? ' · หมด' : ''}</button>`;
+        }).join('')}</div></div>`).join('') || '<p>ไม่พบสินค้านี้ในร้าน ใช้ชื่อที่พิมพ์ได้เลย</p>';
+        box.scrollTop = 0;
+        active = -1;
+        box.classList.remove('hidden');
+        nameEl.setAttribute('aria-expanded', 'true');
+    };
+    const pick = (label) => {
+        nameEl.value = label;
+        nameEl.dispatchEvent(new Event('input', { bubbles: true }));
+        close();
+        const qty = row.querySelector('.mo-qty');
+        // มือถือ: ไม่เด้งแป้นพิมพ์ขึ้นมาอีกรอบ
+        if (matchMedia('(pointer: coarse)').matches) nameEl.blur(); else { qty.focus(); qty.select(); }
+    };
+    // เปิดจากช่องที่เลือกไว้แล้ว = แสดงทั้งหมดให้เปลี่ยนได้ · พิมพ์เมื่อไหร่ค่อยกรอง
+    const openFresh = () => { if (box.classList.contains('hidden')) open(orderProductIndex.has(nameEl.value.trim()) ? '' : nameEl.value); };
+    nameEl.addEventListener('focus', openFresh);
+    nameEl.addEventListener('click', openFresh);
+    nameEl.addEventListener('input', () => open(nameEl.value));
+    nameEl.addEventListener('blur', close);
+    nameEl.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (box.classList.contains('hidden')) openFresh();
+            setActive(e.key === 'ArrowDown' ? active + 1 : active < 0 ? -1 : active - 1);
+        } else if (e.key === 'Enter' && !box.classList.contains('hidden')) {
+            e.preventDefault();
+            if (active >= 0) pick(labels[active]);
+            else if (labels.length === 1) pick(labels[0]);
+        } else if (e.key === 'Escape') close();
+    });
+    box.addEventListener('mousedown', (e) => e.preventDefault()); // ช่องชื่อไม่เสีย focus ระหว่างกดหรือเลื่อนรายการ
+    box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(labels[+b.dataset.k]); });
 }
 
 // อ่านช่องชื่อสินค้า → { name, size, product } (product = สินค้าในร้านที่ตรง ถ้ามี)
@@ -2297,10 +2387,11 @@ function addOrderItemRow(item = {}) {
     const row = document.createElement('div');
     row.className = 'mo-item';
     row.innerHTML = `
-        <input class="mo-input mo-name" list="moProductList" placeholder="ชื่อสินค้า" aria-label="ชื่อสินค้า" maxlength="120">
+        <input class="mo-input mo-name" role="combobox" aria-expanded="false" autocomplete="off" placeholder="พิมพ์ค้นชื่อสินค้า" aria-label="ชื่อสินค้า" maxlength="120">
         <input class="mo-input mo-qty" type="number" min="1" step="1" inputmode="numeric" aria-label="จำนวน" placeholder="จำนวน">
         <input class="mo-input mo-price" type="number" min="0" step="1" inputmode="numeric" aria-label="ราคาต่อชิ้น" placeholder="ราคา/ชิ้น">
         <button type="button" class="mo-remove h-10 rounded-xl text-red-400 hover:text-red-600 hover:bg-red-50 font-bold" aria-label="ลบสินค้า">✕</button>
+        <div class="mo-picker hidden"></div>
         <div class="mo-line"></div>`;
     const nameEl = row.querySelector('.mo-name'), qtyEl = row.querySelector('.mo-qty'), priceEl = row.querySelector('.mo-price');
     nameEl.value = item.label || "";
@@ -2319,6 +2410,7 @@ function addOrderItemRow(item = {}) {
     });
     priceEl.addEventListener('input', () => { priceEl.dataset.auto = ''; updateOrderItemLine(row); recalcOrderTotal(); });
     qtyEl.addEventListener('input', () => { updateOrderItemLine(row); recalcOrderTotal(); });
+    attachProductPicker(row, nameEl);
     row.querySelector('.mo-remove').addEventListener('click', () => { row.remove(); recalcOrderTotal(); });
     // แถวว่างหรือแถวที่อ่านจากแชต ถูกแทนที่ได้เมื่อวางข้อความใหม่ · แอดมินแก้แถวไหนแล้ว แถวนั้นไม่ถูกทับ
     row.dataset.auto = item.fromChat || !item.label ? '1' : '';
@@ -2586,7 +2678,7 @@ async function saveOrderModal() {
             const err = String(j.error || "");
             if (err.startsWith("UNKNOWN_ACTION")) throw new Error(`หลังบ้านยังไม่ได้อัปเดตเป็น V${ORDER_GAS_MIN}`);
             if (err === "Order not found") throw new Error("หาออเดอร์นี้ในชีตไม่เจอ (อาจถูกแก้ในชีตไปแล้ว) กดรีเฟรชแล้วลองใหม่");
-            if (err === "UNAUTHORIZED") throw new Error("รหัสแอดมินหมดอายุ ออกจากระบบแล้วเข้าใหม่");
+            if (err === "UNAUTHORIZED") throw new Error("รหัสใช้ไม่ได้แล้ว ออกจากระบบแล้วเข้าใหม่");
             throw new Error(err || "บันทึกไม่สำเร็จ");
         }
         showToast((orderModalMode === 'edit' ? "แก้ไขออเดอร์เรียบร้อย" : "บันทึกออเดอร์เรียบร้อย") + stockNote(j.stock), "success");
@@ -2937,9 +3029,9 @@ function useMatchedOrder() {
 
 // --- กล่องแชต LINE ---
 async function loadLineInbox() {
-    if (!extras) return;
+    if (staff ? !staff.perms.line : !extras) return;
     try {
-        const j = extras.line ? await gasPost({ action: "getLineInbox" }) : { ready: false, chats: [] };
+        const j = staff || extras.line ? await gasPost({ action: "getLineInbox" }) : { ready: false, chats: [] };
         lineReady = !!j.ready;
         const before = new Map(lineChats.map(c => [c.userId, c]));
         lineChats = (j.chats || []).map(c => {
@@ -3045,3 +3137,90 @@ async function dismissChat(i) {
 }
 
 Object.assign(window, { filterProducts, resetProductFilters, filterBulk, bulkApplyCost, setAutoStock, applyPastedChat: () => applyPastedChat(), fillKnownCustomer, findPendingMatch, useMatchedOrder, loadLineInbox, toggleLineImage, orderFromChat, dismissChat });
+
+// ===== V36: พนักงานและสิทธิ์ (แท็บ "พนักงาน" เฉพาะแอดมิน) =====
+const STAFF_PERMS = [
+    ['allOrders', 'ดูออเดอร์ทั้งร้าน', 'ปิดไว้ = เห็นเฉพาะออเดอร์ที่ตัวเองบันทึก'],
+    ['contact', 'ดูเบอร์และที่อยู่ลูกค้า', 'ใช้กับออเดอร์ของคนอื่น เมื่อเปิดดูทั้งร้าน'],
+    ['amount', 'ดูยอดเงิน', 'ใช้กับออเดอร์ของคนอื่น เมื่อเปิดดูทั้งร้าน'],
+    ['line', 'ใช้กล่องแชต LINE', 'เห็นข้อความและรูปที่ลูกค้าส่งมา รวมเบอร์และที่อยู่']
+];
+let staffList = [];
+async function loadStaff() {
+    const notice = document.getElementById('staffNotice');
+    const button = document.querySelector('#staffForm button');
+    try {
+        staffList = (await gasPost({ action: "getStaff" })).staff;
+        notice.classList.add('hidden');
+        button.disabled = false;
+    } catch (e) {
+        staffList = [];
+        notice.textContent = /UNKNOWN_ACTION/.test(e.message) ? 'ใช้ได้หลังอัปเดต Apps Script เป็น V36 (ขั้นตอนใน SETUP_BACKEND.md)' : 'โหลดรายชื่อพนักงานไม่สำเร็จ: ' + e.message;
+        notice.classList.remove('hidden');
+        button.disabled = true;
+    }
+    renderStaff();
+}
+function renderStaff() {
+    document.getElementById('staffList').innerHTML = staffList.map((s, i) => `
+        <section class="bg-white rounded-3xl border border-slate-100 p-5 space-y-4">
+            <div class="flex flex-wrap items-center gap-2 justify-between">
+                <h3 class="font-bold text-slate-800">${esc(s.name)} <span class="ml-1 px-2 py-0.5 rounded-md text-xs ${s.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${s.active ? 'ใช้งานได้' : 'ปิดอยู่'}</span></h3>
+                <div class="flex flex-wrap gap-2 text-xs font-bold">
+                    <button type="button" onclick="toggleStaff(${i})" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50">${s.active ? 'ปิดรหัสชั่วคราว' : 'เปิดใช้งาน'}</button>
+                    <button type="button" onclick="renewStaffCode(${i})" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50">ออกรหัสใหม่</button>
+                    <button type="button" onclick="removeStaff(${i})" class="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50">ลบ</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${STAFF_PERMS.map(([k, label, hint]) => `
+                <label class="staff-perm"><input type="checkbox" ${s.perms[k] ? 'checked' : ''} onchange="setStaffPerm(${i}, '${k}', this)"><span><b>${label}</b><small>${hint}</small></span></label>`).join('')}
+            </div>
+        </section>`).join('') || (document.getElementById('staffNotice').classList.contains('hidden') ? '<p class="text-sm text-slate-500 px-2">ยังไม่มีพนักงาน เพิ่มชื่อด้านบนเพื่อออกรหัส</p>' : '');
+}
+function showStaffCode(name, code) {
+    const box = document.getElementById('staffCode');
+    box.innerHTML = `<p class="text-sm text-slate-700">รหัสของ <b>${esc(name)}</b> แสดงครั้งเดียว คัดลอกส่งให้พนักงานตอนนี้เลย</p>
+        <div class="flex flex-wrap items-center gap-3 mt-2"><code class="text-2xl font-bold tracking-widest text-emerald-800">${esc(code)}</code>
+        <button type="button" class="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl hover:bg-emerald-700">คัดลอกลิงก์และรหัส</button></div>`;
+    box.querySelector('button').onclick = async () => {
+        try { await navigator.clipboard.writeText(`เข้าหน้าบันทึกออเดอร์: ${location.origin}/admin.html\nรหัส: ${code}`); showToast("คัดลอกแล้ว", "success"); }
+        catch { showToast("คัดลอกไม่สำเร็จ เลือกรหัสแล้วกด Ctrl+C", "error"); }
+    };
+    box.classList.remove('hidden');
+    box.scrollIntoView({ block: 'nearest' });
+}
+async function saveStaff(payload, done) {
+    try {
+        const j = await gasPost({ action: "saveStaff", ...payload });
+        if (j.code) showStaffCode(payload.name, j.code);
+        showToast(done, "success");
+        return true;
+    } catch (e) { showToast("บันทึกไม่สำเร็จ: " + e.message, "error"); return false; }
+    finally { await loadStaff(); }
+}
+async function addStaff() {
+    const input = document.getElementById('staffName'), button = document.querySelector('#staffForm button');
+    const name = input.value.replace(/[#\s]+/g, ' ').trim();
+    if (!name) return input.focus();
+    button.disabled = true;
+    if (await saveStaff({ name }, "เพิ่มพนักงานแล้ว")) input.value = '';
+}
+function setStaffPerm(i, key, el) {
+    const s = staffList[i];
+    el.disabled = true;
+    s.perms = { ...s.perms, [key]: el.checked };
+    return saveStaff({ id: s.id, perms: s.perms }, "บันทึกสิทธิ์แล้ว");
+}
+const toggleStaff = (i) => saveStaff({ id: staffList[i].id, active: !staffList[i].active }, staffList[i].active ? "ปิดรหัสแล้ว" : "เปิดใช้งานแล้ว");
+async function renewStaffCode(i) {
+    const s = staffList[i];
+    if (await customConfirm("ออกรหัสใหม่", `รหัสเดิมของ ${s.name} จะใช้ไม่ได้ทันที`, "🔑")) await saveStaff({ id: s.id, name: s.name, newCode: true }, "ออกรหัสใหม่แล้ว");
+}
+async function removeStaff(i) {
+    const s = staffList[i];
+    if (!(await customConfirm("ลบพนักงาน", `${s.name} จะเข้าระบบไม่ได้ ออเดอร์ที่บันทึกไว้ยังอยู่ครบ`, "⚠️"))) return;
+    try { await gasPost({ action: "deleteStaff", id: s.id }); showToast("ลบแล้ว", "success"); }
+    catch (e) { showToast("ลบไม่สำเร็จ: " + e.message, "error"); }
+    loadStaff();
+}
+Object.assign(window, { addStaff, setStaffPerm, toggleStaff, renewStaffCode, removeStaff });

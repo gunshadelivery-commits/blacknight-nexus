@@ -3,7 +3,7 @@
  * 🚀 ปรับปรุง: เพิ่มระบบ Register/Login ผ่าน Sheet "Users"
  */
 
-const GAS_VERSION = "V35-AUTO-ORDER";
+const GAS_VERSION = "V36-STAFF";
 // ID ของ Google Sheet สินค้าของร้าน — ไฟล์เดียวกับที่หน้าร้านอ่าน CSV (ไม่ใช่ความลับ: ลิงก์ CSV ของไฟล์นี้อยู่ในหน้าเว็บอยู่แล้ว)
 // ⚠️ ห้ามเปลี่ยนเป็นค่าตัวอย่าง: ถ้า ID ผิด สคริปต์เปิดชีตไม่ได้ ออเดอร์ใหม่ ข้อมูลบัญชี และการแก้สินค้าจะล้มทั้งหมด
 // (21 พ.ย. 2026: วางไฟล์นี้ทับตอนอัปเป็น V30 ขณะบรรทัดนี้ยังเป็นค่าตัวอย่าง ทำให้หลังบ้านเปิดชีตไม่ได้)
@@ -84,6 +84,103 @@ function isAuthorized_(action, key) {
   return !!expected && key === expected;
 }
 
+// ===== V36: พนักงาน (Role EMP) =====
+// เก็บใน Script Properties ทีละคน: "emp:<id>" = { name, hash, perms, active } · เก็บเฉพาะ hash ของรหัส ไม่เก็บรหัสจริง
+// พนักงานใช้ได้เฉพาะคำสั่งใน EMP_ACTIONS เท่านั้น คำสั่งอื่นทั้งหมด (รวมที่เพิ่มทีหลัง) ถูกปฏิเสธที่นี่ ไม่ใช่แค่ซ่อนเมนู
+const EMP_PREFIX = "emp:";
+const EMP_ACTIONS = ["verifyAdmin", "addOrder", "getOrders"];
+const EMP_LINE_ACTIONS = ["getLineInbox", "getLineImage", "clearLineChat"];  // ต้องเปิดสิทธิ์ line
+const EMP_PERMS = ["allOrders", "contact", "amount", "line"];                // ไม่ระบุ = ปิด
+const EMP_MAX = 30;
+
+// คืน { role: "admin" } · { role: "emp", id, name, perms } · null = ไม่มีสิทธิ์
+function getActor_(key) {
+  const props = PropertiesService.getScriptProperties();
+  const expected = props.getProperty("ADMIN_KEY");
+  if (!expected || typeof key !== "string" || !key) return null;
+  if (key === expected) return { role: "admin" };
+  const hash = hashPassword("emp|" + key.trim().toUpperCase());
+  const found = listStaff_(props).filter(function (s) { return s.active && s.hash === hash; })[0];
+  return found ? { role: "emp", id: found.id, name: found.name, perms: found.perms } : null;
+}
+
+function canDo_(actor, action) {
+  if (!actor) return false;
+  if (actor.role === "admin") return true;
+  return EMP_ACTIONS.indexOf(action) !== -1 || (actor.perms.line && EMP_LINE_ACTIONS.indexOf(action) !== -1);
+}
+
+function cleanPerms_(p) {
+  const out = {};
+  EMP_PERMS.forEach(function (k) { out[k] = !!p && p[k] === true; });
+  return out;
+}
+
+function listStaff_(props) {
+  const all = props.getProperties();
+  return Object.keys(all).filter(function (k) { return k.indexOf(EMP_PREFIX) === 0; }).map(function (k) {
+    try {
+      const s = JSON.parse(all[k]);
+      return { id: k.slice(EMP_PREFIX.length), name: s.name, hash: s.hash, perms: cleanPerms_(s.perms), active: s.active === true, created: s.created || 0 };
+    } catch (e) { return null; }
+  }).filter(Boolean).sort(function (a, b) { return a.created - b.created; });
+}
+
+// รหัสพนักงานสุ่มโดยระบบ 10 ตัว (ไม่ใช้ตัวที่สับสนง่าย 0/O 1/I) เดาไม่ได้ในทางปฏิบัติ
+function newStaffCode_() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
+  return bytes.slice(0, 10).map(function (b) { return chars[b & 31]; }).join("");
+}
+
+// เพิ่ม/แก้พนักงาน · ไม่มี id = คนใหม่ · newCode = ออกรหัสใหม่ (รหัสเดิมใช้ไม่ได้ทันที) · รหัสจริงส่งกลับครั้งเดียว
+function saveStaff_(d) {
+  lockOrders_();
+  const props = PropertiesService.getScriptProperties();
+  const staff = listStaff_(props);
+  const old = d.id ? staff.filter(function (s) { return s.id === d.id; })[0] : null;
+  if (d.id && !old) return { error: "STAFF_NOT_FOUND" };
+  if (!old && staff.length >= EMP_MAX) return { error: "STAFF_LIMIT" };
+  const name = String(d.name === undefined && old ? old.name : d.name || "").replace(/[#\s]+/g, " ").trim().slice(0, 40);
+  if (!name) return { error: "NO_NAME" };
+  const code = !old || d.newCode === true ? newStaffCode_() : "";
+  const id = old ? old.id : Utilities.getUuid().replace(/-/g, "").slice(0, 8);
+  props.setProperty(EMP_PREFIX + id, JSON.stringify({
+    name: name,
+    hash: code ? hashPassword("emp|" + code) : old.hash,
+    perms: d.perms === undefined && old ? old.perms : cleanPerms_(d.perms),
+    active: d.active === undefined ? (old ? old.active : true) : d.active === true,
+    created: old ? old.created : Date.now()
+  }));
+  return Object.assign({ result: "success", id: id }, code ? { code: code } : {});
+}
+
+function staffResponse_() {
+  const staff = listStaff_(PropertiesService.getScriptProperties());
+  return { result: "success", staff: staff.map(function (s) { return { id: s.id, name: s.name, perms: s.perms, active: s.active }; }) };
+}
+
+// ออเดอร์เท่าที่พนักงานคนนี้เห็นได้ · ส่งเฉพาะคอลัมน์ที่ระบุไว้ ไม่ส่งโน้ตแอดมินหรือคอลัมน์อื่นในชีต
+// ออเดอร์ที่ตัวเองบันทึกเห็นครบ · ของคนอื่นเห็นเมื่อเปิด allOrders และเบอร์/ที่อยู่/ยอด/สลิปถูกตัดออกตามสิทธิ์
+function staffOrders_(actor, rows) {
+  const p = actor.perms, extra = ["ช่องทาง", "ค่าส่ง", "ส่วนลด", "หลักฐาน"];
+  const out = [ORDER_BASE_HEADERS.concat(extra)];
+  if (!rows.length) return out;
+  const heads = rows[0].map(function (h) { return String(h).trim(); });
+  const by = heads.indexOf(ORDER_EXTRA_HEADERS.by);
+  const at = extra.map(function (h) { return heads.indexOf(h); });
+  rows.slice(1).forEach(function (r) {
+    const own = by !== -1 && String(r[by]).slice(-(actor.id.length + 1)) === "#" + actor.id;
+    if (!own && !p.allOrders) return;
+    const row = ORDER_BASE_HEADERS.map(function (h, i) { return r[i]; }).concat(at.map(function (i) { return i === -1 ? "" : r[i]; }));
+    if (!own && !p.contact) row[2] = row[3] = row[4] = "";
+    if (!own && !p.amount) row[6] = row[11] = row[12] = "";
+    if (!own && !(p.contact && p.amount)) row[7] = row[13] = "";   // สลิปมีทั้งชื่อบัญชีและยอดเงิน
+    out.push(row);
+  });
+  return out;
+}
+
 function denyResponse_() {
   return sendResponse({ error: "UNAUTHORIZED" });
 }
@@ -121,10 +218,19 @@ function doPost(e) {
     const ss = getSS();
     const data = JSON.parse(e.postData.contents);
     const action = data.action;
-    if (!isAuthorized_(action, data.adminKey)) return denyResponse_();
+    const actor = PUBLIC_ACTIONS.indexOf(action) !== -1 ? null : getActor_(data.adminKey);
+    if (PUBLIC_ACTIONS.indexOf(action) === -1 && !canDo_(actor, action)) return denyResponse_();
 
-    // ใช้ตรวจรหัสแอดมินตอนล็อกอิน (ผ่าน isAuthorized_ มาแล้ว = รหัสถูก)
-    if (action === "verifyAdmin") return sendResponse({ result: "success" });
+    // ใช้ตรวจรหัสตอนล็อกอิน (ผ่าน canDo_ มาแล้ว = รหัสถูก) · บอกบทบาทให้หน้า admin เลือกเมนูที่จะแสดง
+    if (action === "verifyAdmin") return sendResponse({ result: "success", role: actor.role, name: actor.name, perms: actor.perms });
+
+    // V36: จัดการพนักงาน (เฉพาะแอดมิน: ไม่อยู่ใน EMP_ACTIONS)
+    if (action === "getStaff") return sendResponse(staffResponse_());
+    if (action === "saveStaff") return sendResponse(saveStaff_(data));
+    if (action === "deleteStaff") {
+      PropertiesService.getScriptProperties().deleteProperty(EMP_PREFIX + String(data.id || ""));
+      return sendResponse({ result: "success" });
+    }
 
     // V32: สถิติผู้เข้าชมหน้าร้านจาก GA4 (แท็บ Insight) — ไม่อยู่ใน PUBLIC_ACTIONS จึงต้องมี ADMIN_KEY
     if (action === "getInsights") return sendResponse(getInsights_(data.range, data.fresh === true));
@@ -379,7 +485,8 @@ function doPost(e) {
     if (action === "getOrders") {
       const oSheet = getPrivateSS().getSheetByName(SHEET_ORDERS);
       // getDisplayValues = ค่าตามที่ตาเห็นในชีต (รูปแบบวันที่/ตัวเลขเหมือน CSV เดิมทุกประการ)
-      return sendResponse(oSheet ? oSheet.getDataRange().getDisplayValues() : []);
+      const orders = oSheet ? oSheet.getDataRange().getDisplayValues() : [];
+      return sendResponse(actor.role === "emp" ? staffOrders_(actor, orders) : orders);
     }
 
     // ===== UPDATE ORDER STATUS (รับยอด / จัดส่ง) =====
@@ -452,6 +559,8 @@ function doPost(e) {
       row[0] = when;
       writeOrderFields_(row, o, cols, true);
       if (!row[9]) row[9] = "รอดำเนินการ";
+      // V36: ผู้บันทึกมาจากรหัสที่ล็อกอิน ไม่ใช่ค่าที่หน้าเว็บส่งมา
+      if (actor.role === "emp") row[cols.by] = cellSafe_(actor.name + " #" + actor.id);
       oSheet.appendRow(row);
       SpreadsheetApp.flush();
       const last = oSheet.getLastRow();
@@ -492,7 +601,7 @@ function doPost(e) {
 // ⚠️ ชื่อคอลัมน์ใหม่ห้ามมีคำว่า "หมายเหตุ"/"เลขพัสดุ"/"สลิป"/"ยอด"/"วันที่" เพราะ updateStatus และหน้า admin ค้นคอลัมน์ด้วยคำบางส่วน
 // ============================================================
 const ORDER_BASE_HEADERS = ["วันที่", "ชื่อ", "เบอร์โทร", "ที่อยู่", "mapUrl", "รายการ", "ยอดรวม", "สลิป", "ชำระเงิน", "สถานะ"];
-const ORDER_EXTRA_HEADERS = { channel: "ช่องทาง", shipping: "ค่าส่ง", discount: "ส่วนลด", proofs: "หลักฐาน", note: "โน้ตแอดมิน", edited: "แก้ไขล่าสุด", stockCut: "ตัดคลังแล้ว" };
+const ORDER_EXTRA_HEADERS = { channel: "ช่องทาง", shipping: "ค่าส่ง", discount: "ส่วนลด", proofs: "หลักฐาน", note: "โน้ตแอดมิน", edited: "แก้ไขล่าสุด", stockCut: "ตัดคลังแล้ว", by: "ผู้บันทึก" };
 
 function ordersSheet_() {
   const pss = getPrivateSS();
